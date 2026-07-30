@@ -4,60 +4,134 @@ Based on https://github.com/masuidrive/pdh/blob/4d27c41/templates/product-brief.
 
 ## Background
 
-Slack 上の重要な投稿は、常にリアルタイムで見ていないと流れやすい。`slack-watch` は macOS / Linux 上で動く小さな CLI として、指定した Slack workspace / channel の投稿を監視し、ユーザが決めた条件に合う投稿を見つけやすくする。
+Claude CodeやCodexを使った開発中に、Slack上の会話を参照し、必要に応じて返信やリアクションを行いたい。
 
-共有仕様 URL `https://chatgpt.com/share/e/6a6b05d3-ae50-83e8-a8f9-5e3f13613d94` は 2026-07-30 時点で agent から取得できず、`share_not_found` または Cloudflare challenge になった。該当仕様の本文は未確認。
+Slackとの接続をMCPとしてLLMのコンテキストへ常時組み込むと、ツール定義や流入イベントがモデルのコンテキストを消費する。Slackイベントの受信自体は通常のCLIプロセスで行い、LLMには必要なイベントだけを渡したい。
+
+一方で、ローカルマシンはスリープ・再起動・CLI停止が発生するため、ライブイベントだけでは新規メッセージやスレッド返信を見落とす。常駐サーバや外部daemonを導入せず、現実的な範囲で停止中の投稿を補完する必要がある。
 
 ## Who
 
-Slack の複数 channel を追っているが、常時 Slack クライアントを開いて監視したくない開発者・運用担当者。
+ローカル環境でClaude CodeまたはCodex CLIを利用し、Slackの会話を開発作業の入力・出力として扱うエンジニア。
 
-macOS / Linux のローカル端末やサーバで、Slack の特定 channel / query を継続監視したい人。
+Slack管理画面で自分のワークスペース向けCustom Appを作成し、Botを必要なチャンネルへ参加させられることを前提とする。
 
 ## Problem
 
-重要なメッセージ、障害兆候、依頼、キーワードを見逃したことに後で気づく。
+SlackのメッセージをUnixパイプで扱える軽量な入力ストリームがないため、coding agentからSlackを監視するには、MCP統合、独自daemon、または都度のAPI pollingが必要になる。
 
-Slack の標準通知だけでは、workspace / channel / query ごとの監視条件を Git 管理しにくく、CLI や自動化に組み込みにくい。
+単純なライブ接続だけでは、マシン停止中の新規メッセージを見落とす。特に、既存の親メッセージへ停止中に追加されたスレッド返信は、チャンネルの新規メッセージ取得だけでは発見できない。
+
+完全なSlack同期クライアントや常時稼働サービスを構築せずに、日常的に参照される最近の会話を実用上十分な範囲で復元したい。
 
 ## Solution
 
-Go 製の single binary CLI として提供する。設定ファイルで Slack token、監視対象、match 条件、通知先を定義し、前回処理位置をローカル state に保存して重複通知を避ける。
+`slack-watch`というローカルCLIを提供する。
 
-初期版は小さく保ち、macOS / Linux の CLI 実行、設定検証、dry-run、実 Slack API に対する監視ループを中心にする。
+主要フローは次の通り。
+
+1. ユーザまたはcoding agentが`slack-watch tail`を起動する。
+2. CLIはSlack Socket Modeへ接続する。
+3. 前回終了後の新規トップレベルメッセージを取得する。
+4. 過去30日以内に作成された親メッセージを再走査する。
+5. SQLiteに保存された`reply_count`および`latest_reply`と比較する。
+6. 返信状態が変化したスレッドだけを取得し、新規返信を補完する。
+7. 補完完了後はSocket ModeのライブイベントをNDJSONとしてstdoutへ流す。
+8. Claude Code、Codex、`jq`、シェルスクリプトなどがstdoutを読む。
+9. 必要に応じて別の`slack-watch`コマンドで返信、画像投稿、リアクション操作を行う。
+
+提供する操作は以下とする。
+
+```text
+slack-watch tail
+slack-watch thread
+slack-watch post
+slack-watch reply
+slack-watch reaction add
+slack-watch reaction remove
+slack-watch doctor
+```
+
+メッセージの編集と削除は提供しない。
 
 ## Appetite
 
-小さな運用ツールとして始める。daemon supervisor、Web UI、複雑な rule engine は必要になるまで足さない。
+ローカルで完結する小規模CLIとして実装する。
+
+常時稼働サーバ、完全なSlack履歴同期、全文検索インデックス、ジョブキュー、LLM orchestrationへは拡張しない。
+
+まずは1つのSlack Custom Appと1つのワークスペースを日常利用できる状態を目指す。
 
 ## Constraints
 
-- 言語は Go を第一候補にする。
-- 対応 platform は macOS / Linux。
-- Slack credential は environment variable またはローカル設定参照で渡す。secret 値を repository に置かない。
-- Slack API の実 credential がない環境では、実 Slack API 経路の完了検証は deferred として明示する。
-- 共有仕様 URL の本文が取得できるまで、仕様由来の細部は確定扱いにしない。
+- Slack Socket ModeとBot Tokenを使用する。
+- 公開HTTP endpointを必要としない。
+- CLIプロセスの実行中だけライブイベントを受信する。
+- OSのサービス管理機構へ登録するdaemonは作らない。
+- Botが閲覧できる会話だけを対象とする。
+- private channelはBotが参加している場合だけ対象になる。
+- トークンは環境変数またはOS側のsecret管理から渡し、SQLiteへ保存しない。
+- 停止中のスレッド返信の補完対象は、起動時点で親メッセージが過去30日以内に作成されたスレッドに限る。
+- 親が30日より古いスレッドへ停止中に追加された返信は補完できない。
+- 起動中であれば、親の作成日時に関係なく新規返信をライブ受信できる。
+- 停止中のリアクション追加・削除は補完しない。
+- Slack APIの保持期間、権限、レート制限によって取得できないメッセージは補完できない。
+- stdoutを読むプロセスからの受領ACKは存在しないため、end-to-endのexactly-once配送は保証しない。
+- SQLiteは同期位置とスレッド状態のために使用し、メッセージ本文のアーカイブには使用しない。
+- 初回起動時は過去30日をbaselineとして記録するが、既存メッセージをstdoutへ一括出力しない。
+- 通常利用は社内・個人向けのSlack Custom Appを前提とする。
 
 ## Architectural Invariants
 
-- AI-1: Slack token や webhook URL などの secret 値を repository、ticket、note、会話のいずれにも保存しない。
-- AI-2: 監視状態はローカル state file に保存し、Slack 側のメッセージや channel 設定を変更しない read-only tool とする。
-- AI-3: CLI の公開 subcommand / flag / config key は ticket の Acceptance Criteria に明記してから追加する。
-- AI-4: 実 Slack API 経路を持つ機能は、credential 不在時に完了扱いにせず deferred evidence として記録する。
+- AI-1: `tail`のSlack接続は`tail`プロセスの寿命に従う。独立daemonへ分離しない。
+- AI-2: stdoutには機械可読なNDJSONだけを出す。ログ、警告、進捗はstderrへ出す。
+- AI-3: Slackイベントの受信、補完、重複排除ではLLMを呼び出さない。
+- AI-4: SQLiteへメッセージ本文、添付ファイル本体、Slack tokenを保存しない。
+- AI-5: Slackのtimestampは浮動小数点へ変換せず、文字列のまま保持する。
+- AI-6: stateはstdoutへの書き込み成功後に更新する。CLIクラッシュ時には欠落より重複を許容する。
+- AI-7: stdoutへの書き込み成功は、下流プロセスによる処理完了を意味しない。
+- AI-8: 自分のBotが投稿したメッセージはデフォルトで`tail`出力から除外する。
+- AI-9: メッセージ編集・削除操作を提供しない。受信した編集・削除イベントも通常のmessageとして出力しない。
+- AI-10: 同一profileについて同時に実行できる`tail`は1つとする。複数consumerが必要な場合は、1つのstdoutを`tee`などで分岐する。
+- AI-11: 投稿、返信、画像添付、リアクション操作は明示的なサブコマンドでのみ実行する。
+- AI-12: tokenをstdout、stderr、SQLite、クラッシュレポートへ出さない。
 
 ## Done
 
-`slack-watch` を GitHub repository として管理し、PDH ticket 単位で機能を増やせる状態になっている。
+エンジニアがローカル端末で`slack-watch tail`を起動すると、Botから見えるSlackの新規メッセージとスレッド返信がNDJSONとして継続的に得られる。
 
-ユーザが config を置いて `slack-watch` を実行すると、対象 Slack channel の新着メッセージを条件に基づいて検出できる。
+マシンの再起動後に再度起動すると、前回終了後の新規トップレベルメッセージと、過去30日以内に作成された親メッセージへの新規返信が補完され、その後ライブ受信へ移行する。
+
+受信したJSONに含まれる`channel_id`、`ts`、`root_ts`を使って、coding agentがスレッドを取得し、テキストまたは画像付きで返信できる。
+
+coding agentがメッセージへリアクションを追加し、自分が付けたリアクションを削除できる。
+
+Slackを受信しているだけではLLM tokenを消費せず、必要なイベントだけをClaude CodeまたはCodexへ渡せる。
+
+利用者が、どの停止中イベントが補完され、どのイベントが補完されないかをREADMEから判断できる。
 
 ## Non-goals
 
-- Slack workspace の設定変更、message の削除・更新・投稿など write operation。
-- Web UI。
-- SaaS 化、multi-tenant server 化。
-- Secret manager の独自実装。
+- OS起動時から常駐するdaemonまたはサービス
+- 外部サーバや公開Webhook endpoint
+- Slackワークスペースの完全バックアップ
+- Slack全履歴のローカル全文検索
+- 親が30日より古いスレッドに対する停止中返信の完全検出
+- 停止中に発生したリアクション変更の復元
+- exactly-onceまたはconsumer処理完了までの配送保証
+- メッセージの編集
+- メッセージの削除
+- 他ユーザが付けたリアクションの削除
+- User Tokenを利用したユーザ本人へのなりすまし投稿
+- Slack上のファイルや画像の自動ダウンロード
+- SlackイベントからClaude CodeやCodexを自動起動するorchestrator
+- MCP server
+- GUI
+- 複数Slack workspaceの同時監視
+- Slack Marketplace向けの一般配布
 
 ## Open Questions
 
-- OQ-1: 共有仕様 URL の本文が未取得。実装 ticket の AC は、本文が貼られるか、代替 AC が明示承認されるまで確定しない。
+- 初期配布をソースビルドだけにするか、Homebrew等のパッケージまで含めるか。
+- 受信イベントにユーザ名・チャンネル名を含める名前解決オプションをv1へ含めるか。
+- Slackから受信した画像を明示的にダウンロードするコマンドを将来追加するか。

@@ -1,51 +1,58 @@
 ---
 priority: 2
 base_branch: default  # Override base branch for start/close (default: use default_branch from config)
-description: "Implement the first approved slack-watch CLI slice"
+description: "Stream live Slack messages as NDJSON"
 created_at: "2026-07-30T08:14:28Z"
 started_at: null  # Do not modify manually
 closed_at: null   # Do not modify manually
 canceled_at: null # Do not modify manually
 ---
 
-## 260730-081428-implement-slack-watch-mvp
+## 260730-081428-stream-live-slack-messages
 
 ### Why
 
-Product Brief の Problem / Solution に接続する最初の実装として、macOS / Linux で動く Slack 監視 CLI の最小 usable slice を作る。
-
-共有仕様 URL の本文が agent から取得できないため、この ticket の AC は代替 MVP として human approval 待ち。
+Product Briefの「SlackイベントをMCPやdaemonなしでUnix streamとして受信する」を最小の動作単位として実現する。
 
 ### What / Acceptance Criteria
 
-- [ ] AC 1: `slack-watch --help` が利用可能な CLI surface を表示し、設定ファイル、state file、dry-run、poll interval の指定方法が分かる。
-- [ ] AC 2: `slack-watch validate --config <path>` が設定ファイルを検証し、必須項目不足・不正な match 種別・不正な channel 定義を non-zero exit と具体的なエラーメッセージで返す。
-- [ ] AC 3: `slack-watch watch --config <path> --once --dry-run` が Slack API 書き込みを行わず、対象 channel の新着メッセージ取得・match 判定・通知予定内容の stdout 出力までを 1 回実行する。
-- [ ] AC 4: 前回処理済み timestamp はローカル state file に保存され、同じ message が次回実行で重複通知されない。
-- [ ] AC 5: Slack token は environment variable 参照で受け取り、設定ファイル、state file、ログ、stdout に token 値を出力しない。
+- [ ] AC 1: `SLACK_APP_TOKEN`と`SLACK_BOT_TOKEN`が設定された環境で`slack-watch tail --no-state`を実行するとSocket Modeへ接続できる。
+- [ ] AC 2: Botが閲覧できるconversationへ通常メッセージを投稿すると、1行のJSONがstdoutへ出力される。
+- [ ] AC 3: スレッド返信を投稿すると、JSONに`ts`、`thread_ts`、`root_ts`が含まれる。
+- [ ] AC 4: トップレベル投稿では`root_ts`が`ts`と等しい。
+- [ ] AC 5: Bot自身の投稿はデフォルトで出力されない。
+- [ ] AC 6: `--include-self`指定時はBot自身の投稿も出力される。
+- [ ] AC 7: message editとmessage deleteイベントは通常メッセージとして出力されない。
+- [ ] AC 8: ログと再接続情報はstderrへ出力され、stdoutにはNDJSON以外が出力されない。
+- [ ] AC 9: Socket Modeの接続更新または切断後に再接続し、その後のイベントを出力できる。
+- [ ] AC 10: 同じprofileで2つ目の`tail`を起動すると非ゼロ終了する。
+- [ ] AC 11: SIGINTを受信すると正常終了する。
+- [ ] AC 12: `slack-watch doctor`がteam IDとBot user IDを表示し、token値を表示しない。
 
 ### Architectural Invariants check
 
-AI-1〜AI-4 と矛盾しない。read-only Slack API client、ローカル state file、secret 非出力、credential 不在時の実 API 検証 deferred を維持する。
+AI-1 CLI lifecycle、AI-2 Unix stream、AI-3 No implicit LLM、AI-8 Self-loop prevention、AI-10 One active tail、AI-12 Secrets stay secretと矛盾しない。
 
 ### 確定判断 (Design Decisions)
 
-- 実装言語: Go。ユーザが「golangがいいかなぁ」と指定。
-- platform: macOS / Linux。ユーザ指定。
-- GitHub target: `bloom-and-co/slack-watch`。private repo として初期作成済み。
-- 共有仕様 URL: 2026-07-30 時点で agent から本文未取得。代替 AC は明示承認が必要。
+- stdout formatは`slack-watch.event.v1`のNDJSONとする。
+- Slack timestampは文字列として扱う。
+- Socket Modeイベントは受信後速やかにACKする。
+- 起動中の一時的な重複は`event_id`で除外する。
+- stateおよびcatch-upは本ticketへ含めない。
+- Product Briefの更新とこのticket contractは、2026-07-30にユーザが添付した再整理版を正として反映した。
 
 ### Out-of-scope
 
-- Slack への message 投稿・更新・削除など write operation。
-- daemon supervisor / launchd / systemd unit。
-- Web UI。
-- Secret manager の独自実装。
-- 複雑な rule engine。初期版は keyword / regex 程度に留める。
+- SQLite
+- 停止中イベントの補完
+- 投稿、返信、画像、リアクション操作
+- user/channel name解決
+- message edit/delete
 
-### Implementation Notes
+### Dependencies
 
-- Go / macOS / Linux。
+なし。
 
 ---
 Work notes: `note.md`
