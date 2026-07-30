@@ -4,22 +4,65 @@ Based on https://github.com/masuidrive/pdh/blob/4d27c41/templates/technical-refe
 
 ## Architecture overview
 
-No product code exists yet. The repository is initialized with PDH governance, `ticket.sh`, and project-level documentation.
+Current implementation is a Go CLI with live Socket Mode streaming only. SQLite catch-up and write commands are not implemented yet.
 
-Expected implementation shape:
+- `cmd/slack-watch/main.go`: CLI entrypoint. Creates an interrupt-aware context and delegates to `internal/app`.
+- `internal/app`: command parsing, exit-code mapping, environment token checks, `doctor`, `tail --no-state`, optional channel ID/name preflight, profile lock wiring.
+- `internal/slackapi`: minimal Slack Web API boundary for `auth.test`, `apps.connections.open`, `conversations.history` channel access checks, and `conversations.list` channel name resolution.
+- `internal/socketmode`: Socket Mode WebSocket runner. Opens a Socket Mode URL, ACKs envelopes, filters/dedupes live events, writes NDJSON, and reconnects after read failure.
+- `internal/slackevents`: Slack message event normalization into `slack-watch.event.v1` NDJSON.
+- `internal/profilelock`: profile-level non-blocking `flock` used by `tail`.
 
-- `cmd/slack-watch/`: CLI entrypoint.
-- `internal/config/`: configuration loading and validation.
-- `internal/slackapi/`: small Slack Web API client boundary.
-- `internal/watch/`: polling, cursor/state handling, and match evaluation.
-- `internal/notify/`: local stdout / webhook / future notification adapters.
+## CLI surface
+
+Implemented commands:
+
+```text
+slack-watch tail --no-state [--include-self] [--channel ID_OR_NAME] [--once|--max-events N] [--profile NAME]
+slack-watch doctor
+```
+
+`tail` requires `--no-state` in the current implementation. Stateful SQLite catch-up is intentionally not active in this ticket.
+
+When `--channel ID_OR_NAME` is provided, `tail` verifies the channel before opening Socket Mode. ID-like values are checked directly with `conversations.history`; if that fails, or if the value does not look like a Slack channel ID, `conversations.list` resolves the name and then `conversations.history` verifies read access. Inaccessible channels exit with code 77 instead of waiting silently.
+
+Environment variables:
+
+```text
+SLACK_APP_TOKEN
+SLACK_BOT_TOKEN
+```
+
+Exit codes currently used:
+
+```text
+0   success
+2   CLI usage error
+70  internal error
+73  tail already running
+77  authentication or permission error
+78  configuration error
+```
+
+## NDJSON event contract
+
+Live message events are written as compact UTF-8 NDJSON, one JSON object per line, schema `slack-watch.event.v1`.
+
+Top-level messages use `root_ts = ts`. Thread replies include `thread_ts` and use `root_ts = thread_ts`.
+
+Optional empty fields are omitted. `url_private`, token values, and file bodies are not emitted by `internal/slackevents`.
 
 ## Design decisions
 
-- Go is the preferred implementation language because the target deliverable is a macOS / Linux single binary CLI. 2026-07-30 / initial setup.
-- The tool is read-only against Slack by invariant; write-capable Slack features require a Product Brief change first. 2026-07-30 / initial setup.
+- Go is the implementation language because the target deliverable is a macOS / Linux single binary CLI. 2026-07-30 / initial setup.
+- The first implementation ticket covers live `tail --no-state` and `doctor` only; SQLite catch-up is a later ticket. 2026-07-30 / 260730-081428-stream-live-slack-messages.
+- Slack timestamps remain strings throughout event conversion. 2026-07-30 / 260730-081428-stream-live-slack-messages.
+- The CLI uses `SLACK_APP_TOKEN` for `apps.connections.open` and `SLACK_BOT_TOKEN` for `auth.test`. Token values must not be printed. 2026-07-30 / 260730-081428-stream-live-slack-messages.
+- Same-profile `tail` concurrency is prevented with a local non-blocking file lock. 2026-07-30 / 260730-081428-stream-live-slack-messages.
+- `tail --channel` uses a minimal history read as a preflight check so missing channel visibility fails before the long-running Socket Mode wait. Channel names require Slack scopes that allow `conversations.list` over the desired conversation types. 2026-07-30 / 260730-081428-stream-live-slack-messages.
 
 ## 実装の注意・地雷
 
 - Do not commit Slack token values, webhook URLs, sample real workspace IDs, or captured private Slack message bodies.
-- The shared ChatGPT specification URL is currently inaccessible to the agent; do not treat inferred behavior as source-approved without a ticket human gate.
+- `go build ./cmd/slack-watch` writes a `slack-watch` binary in the repository root; use `go build -o <tmp-path> ./cmd/slack-watch` or rely on `scripts/test-all.sh`.
+- Real Slack verification requires `SLACK_APP_TOKEN` and `SLACK_BOT_TOKEN`; absent credentials are recorded as deferred evidence, not as a pass.

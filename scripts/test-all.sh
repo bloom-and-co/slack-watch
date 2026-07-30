@@ -102,6 +102,7 @@ run "fast-checks" bash scripts/fast-checks.sh
 if [[ -f go.mod ]]; then
   if command -v go >/dev/null 2>&1; then
     run "go test" go test ./...
+    run "go build" go build -o "${TMPDIR:-/tmp}/slack-watch-test-build" ./cmd/slack-watch
   else
     run "go toolchain present" bash -c 'echo "go.mod exists but go is not installed" >&2; exit 1'
   fi

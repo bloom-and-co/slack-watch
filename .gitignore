@@ -3,3 +3,6 @@ current-note.md
 current-ticket
 
 CLAUDE.local.md
+.env
+
+/slack-watch

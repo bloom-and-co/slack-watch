@@ -3,8 +3,8 @@ priority: 2
 base_branch: default  # Override base branch for start/close (default: use default_branch from config)
 description: "Stream live Slack messages as NDJSON"
 created_at: "2026-07-30T08:14:28Z"
-started_at: null  # Do not modify manually
-closed_at: null   # Do not modify manually
+started_at: 2026-07-30T09:23:15Z # Do not modify manually
+closed_at: 2026-07-30T16:33:36Z # Do not modify manually
 canceled_at: null # Do not modify manually
 ---
 
@@ -28,6 +28,7 @@ Product Briefの「SlackイベントをMCPやdaemonなしでUnix streamとして
 - [ ] AC 10: 同じprofileで2つ目の`tail`を起動すると非ゼロ終了する。
 - [ ] AC 11: SIGINTを受信すると正常終了する。
 - [ ] AC 12: `slack-watch doctor`がteam IDとBot user IDを表示し、token値を表示しない。
+- [ ] AC 13: `slack-watch tail --no-state --channel <channel>`は、Slack channel IDまたはchannel名を受け付ける。IDらしい値はまずIDとしてチャンネル可視性を確認し、失敗した場合は`conversations.list`で名前として解決してから確認する。見えないチャンネルはSocket Mode待機へ入る前に非ゼロ終了する。
 
 ### Architectural Invariants check
 
@@ -47,7 +48,7 @@ AI-1 CLI lifecycle、AI-2 Unix stream、AI-3 No implicit LLM、AI-8 Self-loop pr
 - SQLite
 - 停止中イベントの補完
 - 投稿、返信、画像、リアクション操作
-- user/channel name解決
+- 出力JSONへのuser/channel名付与
 - message edit/delete
 
 ### Dependencies
