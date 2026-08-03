@@ -70,6 +70,15 @@
 - Read-only GitHub verification: repository visibility is `PRIVATE`; release `v0.1.0` is not present. Per the execution boundary, no push, tag, release, or visibility change was performed.
 - Structural duplicate scan skipped: `similarity-generic` is unavailable, and the documented supported language map does not include shell.
 
+### Adopted PDH-review finding fixes
+
+- Rewind RED was confirmed in the executable ticket-local distribution check before the README change: direct API output piping, missing installer ref pin, release examples using `./slack-watch`, and missing executable bootstrap markers all failed; exit status was 1.
+- Replaced the direct `gh api ... | sh` entrypoint with a POSIX `sh -c` block that pins `SLACK_WATCH_VERSION=v0.1.0`, fetches `install.sh?ref=$SLACK_WATCH_VERSION` into a `mktemp` file, and invokes it only after `gh api` succeeds. The same entrypoint accepts `SLACK_WATCH_INSTALL_DIR`.
+- Updated release-installed `doctor` and `tail` examples to invoke `slack-watch` through `PATH`; only the Source build section retains `./slack-watch`.
+- Added executable regression coverage for fetch failure, partial-response non-execution, version/ref pinning, and custom install-directory propagation. Synchronized the distribution contract in `technical-reference.md`.
+- Implementation commit: `706cb78` `[260803-033833-add-readme] fix(distribution): guard and pin installer bootstrap`.
+- Verification: ticket-local distribution contract `16 passed`; `scripts/test-all.sh` `Passed: 5 / 5`, including installer `6 passed`, three release archives with all checksums `OK`, Go test, and Go build.
+
 ## PDH-review. 品質検証結果
 <!-- PDH-review-1 / PDH-review-2 のように attempt ごとに記録する。
      独立 reviewer（1 人以上。構成と model は CLAUDE.md「チーム構成・モデル設定」）の
