@@ -1,6 +1,6 @@
 # Work Notes: 260803-033833-add-readme
 
-## Status: PDH-implement
+## Status: PDH-review
 
 ## Scope change: release and installation
 
@@ -102,14 +102,20 @@ This attempt predates the approved release/install scope expansion and is not ev
 
 | # | 観点 | Sev | 要旨 | 判定 | 理由 |
 |---|---|---|---|---|---|
-| 1 | Bootstrap failure | Major | READMEの `gh api ... \| sh` はAPI/network失敗をpipelineで隠し、error bodyをshellへ渡し得る | Adopted | AC 9の実install entrypoint。fetch完了後だけ実行する方式と回帰testへ変更する。 |
-| 2 | End-to-end path | Critical | default install後のREADME実行例が `./slack-watch` のため、repo rootにbinaryがない利用者はdoctor/tailを実行できない | Adopted | Whyの終端操作を壊す。release install後の例をPATH上の `slack-watch` に統一する。 |
-| 3 | Reproducibility | Major | version指定時もmutableなdefault branchのinstallerを実行する | Adopted | installer sourceとrelease assetを同じtagへ固定する。 |
+| 1 | Bootstrap failure | Major | READMEの `gh api ... \| sh` はAPI/network失敗をpipelineで隠し、error bodyをshellへ渡し得る | Fixed | `706cb78`でfetch-then-executeへ変更し、失敗/partial body非実行checkを追加。 |
+| 2 | End-to-end path | Critical | default install後のREADME実行例が `./slack-watch` のため、repo rootにbinaryがない利用者はdoctor/tailを実行できない | Fixed | `706cb78`でrelease利用例をPATH上の `slack-watch` に統一。 |
+| 3 | Reproducibility | Major | version指定時もmutableなdefault branchのinstallerを実行する | Fixed | `706cb78`でinstaller sourceとrelease assetを同じ明示tagへ固定。 |
 | 4 | Release evidence | Major | `v0.1.0`が未作成でREADMEのrelease-backed installを実動確認できない | Adopted/pending | 修正review後にtagをpushし、actual release asset installで解消する。 |
 | 5 | Evidence freshness | Major | docs-only時点のreview/technical-reference記録がexpanded scopeと矛盾する | Adopted | 最新SHAでreview/verify証拠を更新する。 |
 
 - Cross-model review: implementation workerとは別モデルのCode ReviewerとWhy end-to-end reviewerを使用。
 - Director direct read: checksum/archive validation、same-directory staging、workflow permission、tag triggerを確認。上記以外のCritical/Majorはなし。
+
+### Finding-limited confirmation (SHA `8d68736`)
+
+- Code Reviewer: bootstrap failure finding is resolved; no directly introduced Critical/Major regression.
+- Why end-to-end reviewer: installed command path and immutable installer-ref findings are resolved; no directly introduced Critical/Major regression.
+- Review scope was limited to the original findings, reproduction conditions, and `706cb78` fix diff as required.
 
 ## PDH-verify. プロセスチェックリスト
 PDH-verify 完了検証時にチェックする。
