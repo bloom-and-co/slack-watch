@@ -77,7 +77,7 @@
      2 attempt 同種 Critical 再発で root cause 診断 → escalation。
      実装後 review 特有 gate: Ticket 不可侵 / logical commit cadence / E2E real API / テスト全件 PASS -->
 
-### Findings (PDH-review-1)
+### Findings (PDH-review-1, superseded docs-only scope)
 <!-- 記録・分類・提示の運用は pdh-dev `_review.md`
      「スコープ外問題と過剰実装の扱い」が正。 -->
 
@@ -86,6 +86,21 @@
 | 1 | Scope | - | README addition only | OK | Code, Slack scopes, release packaging, and CI were not changed. |
 | 2 | Secrets | - | Token leakage check | OK | Diff grep found no real-looking `xoxb-` / `xapp-` token values. |
 | 3 | Test gate | Major | `scripts/test-all.sh` did not complete because `go test ./...` hung after fast-checks passed | Deferred | This ticket is docs-only. The hang also reproduced with `go test -run '^$' -count=0 ./internal/app`; record as residual verification risk before close. |
+
+This attempt predates the approved release/install scope expansion and is not evidence for the current diff.
+
+### Findings (PDH-review-2, SHA `f669fb1`)
+
+| # | 観点 | Sev | 要旨 | 判定 | 理由 |
+|---|---|---|---|---|---|
+| 1 | Bootstrap failure | Major | READMEの `gh api ... \| sh` はAPI/network失敗をpipelineで隠し、error bodyをshellへ渡し得る | Adopted | AC 9の実install entrypoint。fetch完了後だけ実行する方式と回帰testへ変更する。 |
+| 2 | End-to-end path | Critical | default install後のREADME実行例が `./slack-watch` のため、repo rootにbinaryがない利用者はdoctor/tailを実行できない | Adopted | Whyの終端操作を壊す。release install後の例をPATH上の `slack-watch` に統一する。 |
+| 3 | Reproducibility | Major | version指定時もmutableなdefault branchのinstallerを実行する | Adopted | installer sourceとrelease assetを同じtagへ固定する。 |
+| 4 | Release evidence | Major | `v0.1.0`が未作成でREADMEのrelease-backed installを実動確認できない | Adopted/pending | 修正review後にtagをpushし、actual release asset installで解消する。 |
+| 5 | Evidence freshness | Major | docs-only時点のreview/technical-reference記録がexpanded scopeと矛盾する | Adopted | 最新SHAでreview/verify証拠を更新する。 |
+
+- Cross-model review: implementation workerとは別モデルのCode ReviewerとWhy end-to-end reviewerを使用。
+- Director direct read: checksum/archive validation、same-directory staging、workflow permission、tag triggerを確認。上記以外のCritical/Majorはなし。
 
 ## PDH-verify. プロセスチェックリスト
 PDH-verify 完了検証時にチェックする。
