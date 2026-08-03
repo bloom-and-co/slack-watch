@@ -98,6 +98,8 @@ fi
 # Deterministic fast-check registry. Cheap and language-agnostic, so it is enabled
 # by default as the first stage; everything below is a commented-out example.
 run "fast-checks" bash scripts/fast-checks.sh
+run "installer" bash scripts/tests/test-installer.sh
+run "release build" bash scripts/tests/test-release-build.sh
 
 if [[ -f go.mod ]]; then
   if command -v go >/dev/null 2>&1; then
