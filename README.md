@@ -106,7 +106,7 @@ Slack token値はsecretです。README、issue、ticket note、共有するshell
 
 ## Slack App設定
 
-Slack Custom Appを作り、Socket Modeを有効にします。
+Slack Custom Appを作り、[Socket Mode](https://docs.slack.dev/apis/events-api/using-socket-mode/)を有効にします。
 
 App-level token:
 
@@ -114,14 +114,23 @@ App-level token:
 - 必要scope: `connections:write`
 - 環境変数: `SLACK_APP_TOKEN`
 
-Bot token:
+Event Subscriptionsの「Subscribe to bot events」:
 
-- 環境変数: `SLACK_BOT_TOKEN`
-- public channelのmessage eventを読む場合: channel messageのbot event subscriptionと、channel historyを読むためのscopeを設定します。
-- private channelのmessage eventを読む場合: Botを対象private channelへinviteし、private channel historyを読むためのscopeを設定します。
-- `--channel example-channel` のようなチャンネル名解決を使う場合: `conversations.list` が対象conversation typeを読めるscopeが必要です。Slackは `channels:read` や `groups:read` などを要求することがあります。
+- public channel: `message.channels`
+- private channel: `message.groups`
 
-Botは、自分が見えるconversationだけを監視できます。private channelでは先にBotをinviteしてください。
+OAuth & Permissionsの「Bot Token Scopes」:
+
+| 対象 | 必要scope | 用途 |
+| --- | --- | --- |
+| public channel | `channels:history`, `channels:read` | `conversations.history` で可視性を確認し、`conversations.list` で名前解決する |
+| private channel | `groups:history`, `groups:read` | `conversations.history` で可視性を確認し、`conversations.list` で名前解決する |
+
+scopeまたはevent subscriptionを変更したら、Slack Appをworkspaceへinstallまたは再installし、Bot tokenを `SLACK_BOT_TOKEN` に設定します。
+
+この実装は `conversations.list` を `public_channel,private_channel` に限定して名前解決し、`conversations.history` で対象channelを読めることを確認します。live messageはSocket Mode経由の上記Bot Event Subscriptionsから受信します。
+
+public/privateともBotが対象channelに参加している必要があります。private channelはinvite必須です。対象channelで次を実行してください。
 
 ```text
 /invite @your-bot-name

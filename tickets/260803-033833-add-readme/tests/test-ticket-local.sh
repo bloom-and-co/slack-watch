@@ -31,6 +31,16 @@ assert_text README.md "SLACK_WATCH_VERSION=v0.1.0"
 assert_text README.md "slack-watch_darwin_arm64.tar.gz"
 assert_text README.md "slack-watch_linux_arm64.tar.gz"
 assert_text README.md "slack-watch_linux_amd64.tar.gz"
+assert_text README.md '`connections:write`'
+assert_text README.md '`message.channels`'
+assert_text README.md '`message.groups`'
+assert_text README.md '`channels:history`'
+assert_text README.md '`channels:read`'
+assert_text README.md '`groups:history`'
+assert_text README.md '`groups:read`'
+assert_text README.md '`public_channel,private_channel`'
+assert_text README.md 'public/privateともBotが対象channelに参加している必要があります'
+assert_text README.md 'private channelはinvite必須です'
 assert_text .github/workflows/ci.yml "pull_request:"
 assert_text .github/workflows/ci.yml "contents: read"
 assert_text .github/workflows/release.yml 'tags:'
@@ -127,4 +137,4 @@ if rg '^\s*uses:' .github/workflows |
   fail "workflow contains an unapproved or unpinned action"
 fi
 
-echo "distribution contract checks: 16 passed"
+echo "distribution contract checks: 26 passed"

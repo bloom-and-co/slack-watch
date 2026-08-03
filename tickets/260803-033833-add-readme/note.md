@@ -86,6 +86,14 @@
 - The release test now requires binary format and architecture as independent facts: `Mach-O 64-bit` plus `arm64`, `ELF 64-bit` plus `ARM aarch64`, and `ELF 64-bit` plus `x86-64`. Executable mode, archive contents, and checksums remain separately required.
 - Verification: affected release-build test `3 archives passed` with all three checksums `OK`; `scripts/test-all.sh` `Passed: 5 / 5` (fast-checks, installer, release build, Go test, Go build).
 
+### Final verify fixes
+
+- Renamed the executable distribution contract from `tests/test-distribution-contract.sh` to the PDH runner contract `tests/test-ticket-local.sh`; its existing distribution checks remain intact.
+- TDD RED through `./scripts/test-ticket-local.sh 260803-033833-add-readme` failed on the missing concrete `message.channels` README setting with exit status 1.
+- Updated the Slack App setup from generic descriptions to the implementation's exact public/private configuration: app-level `connections:write`; Bot Events `message.channels` and `message.groups`; Bot Token Scopes `channels:history`, `channels:read`, `groups:history`, and `groups:read`; `conversations.list` types `public_channel,private_channel`; and Bot membership with mandatory private-channel invite.
+- Official Slack references checked: Socket Mode and `connections:write`, `message.channels`, `message.groups`, `conversations.list`, `conversations.history`, and the four channel scopes under `https://docs.slack.dev/`.
+- Verification: ticket-local `distribution contract checks: 26 passed`; `scripts/test-all.sh` `Passed: 5 / 5` with installer `6 passed` and release build `3 archives passed`.
+
 ## PDH-review. 品質検証結果
 <!-- PDH-review-1 / PDH-review-2 のように attempt ごとに記録する。
      独立 reviewer（1 人以上。構成と model は CLAUDE.md「チーム構成・モデル設定」）の
