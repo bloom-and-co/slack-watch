@@ -1,6 +1,6 @@
 # Work Notes: 260803-033833-add-readme
 
-## Status: PDH-ticket-review
+## Status: PDH-implement
 
 ## Scope change: release and installation
 
@@ -98,6 +98,19 @@
 - Updated the Slack App setup from generic descriptions to the implementation's exact public/private configuration: app-level `connections:write`; Bot Events `message.channels` and `message.groups`; Bot Token Scopes `channels:history`, `channels:read`, `groups:history`, and `groups:read`; `conversations.list` types `public_channel,private_channel`; and Bot membership with mandatory private-channel invite.
 - Official Slack references checked: Socket Mode and `connections:write`, `message.channels`, `message.groups`, `conversations.list`, `conversations.history`, and the four channel scopes under `https://docs.slack.dev/`.
 - Verification: ticket-local `distribution contract checks: 26 passed`; `scripts/test-all.sh` `Passed: 5 / 5` with installer `6 passed` and release build `3 archives passed`.
+
+### Public installer and history migration
+
+- TDD RED: the curl-based installer tests failed while `install.sh` still required authenticated `gh`; the ticket-local public bootstrap contract also failed against the private bootstrap.
+- `e687006` replaces the installer download path with public `curl` requests, validates a fixed or latest release tag, and preserves checksum, archive-content, same-directory staging, and atomic rename behavior.
+- `70772c7` replaces the README bootstrap with an unauthenticated guarded `curl` fetch that executes only a completely downloaded, tag-pinned installer. README, technical reference, and the executable ticket-local contract no longer require GitHub CLI authentication.
+- Installer tests: `9 passed`, covering all three platforms, custom/default destination, fixed/latest version, partial download failure, checksum mismatch, invalid archive, invalid latest tag, and atomic replacement.
+- Ticket-local verification: `fast-checks: 3 checks passed`; `distribution contract checks: 30 passed`.
+- Fresh local full suite outside iCloud-backed storage: installer `9 passed`, release build `3 archives passed`, and `Passed: 5 / 5` overall.
+- Fresh uncached Go test: five packages `ok`, one package with no test files, zero failures.
+- Environment discovery: iCloud had evicted the repo and workspace Go SDK as dataless files, causing unkillable kernel I/O waits. The repo was hydrated, copied to `/tmp` without `.env`, and the Go SDK was freshly extracted there before the green verification. This was an environment failure, not an application test failure.
+- Pre-rewrite independent audit: `NOT-PUBLIC-SAFE` because normal refs and GitHub's closed PR ref reach workspace-specific values and personal commit/tag email metadata. No live token, tracked `.env`, or private key was found.
+- Migration decision: preserve the existing GitHub repository under a private archive name, create a clean public `bloom-and-co/slack-watch`, and publish only sanitized history so the old GitHub-managed PR ref is never exposed.
 
 ## PDH-review. 品質検証結果
 <!-- PDH-review-1 / PDH-review-2 のように attempt ごとに記録する。
