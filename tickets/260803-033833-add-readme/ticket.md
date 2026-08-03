@@ -24,7 +24,7 @@ Product Brief の「ローカル端末で `slack-watch tail` を起動してSlac
 - [x] AC 6: pull request と `main` push のGitHub Actionsでテストを実行し、`darwin/arm64`、`linux/arm64`、`linux/amd64` の3対象をcross-buildできる。
 - [x] AC 7: `v*` tagのGitHub Actionsが3対象のarchiveとSHA-256 checksumをGitHub Releaseへ公開し、workflow権限は必要最小限に制限されている。
 - [x] AC 8: install scriptはOS/CPUを判定し、対応archiveを一時ディレクトリへ取得し、SHA-256を検証してから、既定では `$HOME/.local/bin/slack-watch` へatomicに配置する。未対応環境、取得失敗、checksum不一致は非0で明示的に失敗する。
-- [ ] AC 9: public repositoryの利用者がREADME記載の未認証 `curl -fsSL ... | sh` 1コマンドでinstall scriptを実行でき、実release assetからのinstallを実動確認する。
+- [ ] AC 9: public repositoryの利用者がREADME記載の未認証 `curl -fsSL` ベースの1コマンドでinstall scriptを実行できる。installerは完全取得後にのみ実行し、実release assetからのinstallを実動確認する。
 - [x] AC 10: 初回releaseを公開し、実際のrelease assetを使って少なくとも現在のmacOS arm64環境でinstall後のbinary起動を確認する。
 - [x] AC 11: `README.md` に簡単インストール、install先変更、version指定、source build、release方法、対応OS/CPUが記載されている。
 - [ ] AC 12: current treeとpublicに到達可能な全branch/tag historyから実Slack workspace固有情報と個人emailを除去し、独立監査後にrepositoryをpublicへ変更する。secret値やlocal `.env` は公開しない。
