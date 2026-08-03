@@ -43,31 +43,48 @@ WindowsとmacOS Intel (`amd64`) は現在対象外です。macOS binaryのcode s
 
 ## 簡単インストール
 
-このrepositoryはprivateです。repositoryのread権限を持つGitHubアカウントで、先に[GitHub CLI](https://cli.github.com/)へloginしてください。
-
-```sh
-gh auth status
-```
-
-`v0.1.0` のinstallerとrelease assetを同じtagに固定してinstallします。
+認証なしで最新releaseを解決し、installerとrelease assetを同じtagに固定してinstallします。
 
 <!-- slack-watch-bootstrap:start -->
 ```sh
-SLACK_WATCH_VERSION=v0.1.0 sh -c '
+sh -c '
 set -eu
+repository="https://github.com/bloom-and-co/slack-watch"
+SLACK_WATCH_VERSION="${SLACK_WATCH_VERSION:-}"
+if [ -z "$SLACK_WATCH_VERSION" ]; then
+  latest_url="$(curl -fsSL -o /dev/null -w "%{url_effective}" "$repository/releases/latest")"
+  case "$latest_url" in
+    "$repository/releases/tag/"*)
+      SLACK_WATCH_VERSION="${latest_url#"$repository/releases/tag/"}"
+      ;;
+    *)
+      echo "slack-watch bootstrap: failed to resolve latest release" >&2
+      exit 1
+      ;;
+  esac
+fi
+case "$SLACK_WATCH_VERSION" in
+  v[0-9A-Za-z]*) ;;
+  *) echo "slack-watch bootstrap: invalid version: $SLACK_WATCH_VERSION" >&2; exit 1 ;;
+esac
+case "$SLACK_WATCH_VERSION" in
+  *[!A-Za-z0-9._-]*)
+    echo "slack-watch bootstrap: invalid version: $SLACK_WATCH_VERSION" >&2
+    exit 1
+    ;;
+esac
 installer="$(mktemp)"
 cleanup() { rm -f "$installer"; }
 trap cleanup 0
 trap "exit 1" HUP INT TERM
-gh api \
-  "repos/bloom-and-co/slack-watch/contents/install.sh?ref=$SLACK_WATCH_VERSION" \
-  -H "Accept: application/vnd.github.raw+json" >"$installer"
-sh "$installer"
+curl -fsSL -o "$installer" \
+  "https://raw.githubusercontent.com/bloom-and-co/slack-watch/$SLACK_WATCH_VERSION/install.sh"
+SLACK_WATCH_VERSION="$SLACK_WATCH_VERSION" sh "$installer"
 '
 ```
 <!-- slack-watch-bootstrap:end -->
 
-installerはOS/CPUに合うGitHub Release assetと `checksums.txt` を認証済みの `gh` で取得します。SHA-256一致を確認した後、既定では `$HOME/.local/bin/slack-watch` へ同一directory内のstaging fileから配置します。
+installerはOS/CPUに合うpublic GitHub Release assetと `checksums.txt` を `curl` で取得します。SHA-256一致を確認した後、既定では `$HOME/.local/bin/slack-watch` へ同一directory内のstaging fileから配置します。
 
 `$HOME/.local/bin` が `PATH` にない場合:
 
@@ -75,28 +92,23 @@ installerはOS/CPUに合うGitHub Release assetと `checksums.txt` を認証済�
 export PATH="$HOME/.local/bin:$PATH"
 ```
 
-install先を変更する:
+install先を変更する場合は、先に環境変数を設定してから同じinstall commandを実行します。
 
 ```sh
-SLACK_WATCH_INSTALL_DIR="$HOME/bin" \
-SLACK_WATCH_VERSION=v0.1.0 sh -c '
-set -eu
-installer="$(mktemp)"
-cleanup() { rm -f "$installer"; }
-trap cleanup 0
-trap "exit 1" HUP INT TERM
-gh api \
-  "repos/bloom-and-co/slack-watch/contents/install.sh?ref=$SLACK_WATCH_VERSION" \
-  -H "Accept: application/vnd.github.raw+json" >"$installer"
-sh "$installer"
-'
+export SLACK_WATCH_INSTALL_DIR="$HOME/bin"
 ```
 
-別versionをinstallする場合は、同じentrypointの `SLACK_WATCH_VERSION` を対象tagへ変更します。GitHub APIからinstallerを一時fileへ完全取得できた場合だけ実行します。未対応platform、installerまたはrelease assetの取得失敗、checksum不一致ではinstallせず非ゼロ終了します。private repositoryのため、未認証の `curl ... | sh` は利用できません。
+versionを固定する場合も、先に対象tagを設定してから同じinstall commandを実行します。未指定なら最新releaseを使います。
+
+```sh
+export SLACK_WATCH_VERSION=v0.1.0
+```
+
+installerは一時fileへ完全取得できた場合だけ実行されます。未対応platform、latest解決失敗、installerまたはrelease assetの取得失敗、checksum不一致ではinstallせず非ゼロ終了します。取得結果をshellへ直接pipeしません。
 
 ## 必要なもの
 
-- 認証済みのGitHub CLI（releaseからinstallする場合）
+- `curl`、`tar`、`sha256sum`または`shasum`（releaseからinstallする場合）
 - Slack workspaceへinstall済みのCustom App
 - Socket Mode有効化
 - `SLACK_APP_TOKEN` に入れるapp-level token

@@ -25,7 +25,9 @@ bash -n scripts/build-release.sh \
 ruby -e 'require "yaml"; ARGV.each { |file| YAML.load_file(file) }' \
   .github/workflows/ci.yml .github/workflows/release.yml
 
-assert_text README.md "repos/bloom-and-co/slack-watch/contents/install.sh"
+assert_text README.md 'https://raw.githubusercontent.com/bloom-and-co/slack-watch/$SLACK_WATCH_VERSION/install.sh'
+assert_text README.md "curl -fsSL"
+assert_text README.md "releases/latest"
 assert_text README.md "SLACK_WATCH_INSTALL_DIR"
 assert_text README.md "SLACK_WATCH_VERSION=v0.1.0"
 assert_text README.md "slack-watch_darwin_arm64.tar.gz"
@@ -58,8 +60,22 @@ if awk '
   contract_failures=$((contract_failures + 1))
 fi
 
-if ! grep -F 'contents/install.sh?ref=$SLACK_WATCH_VERSION' README.md >/dev/null; then
+if ! grep -F 'bloom-and-co/slack-watch/$SLACK_WATCH_VERSION/install.sh' README.md >/dev/null; then
   echo 'README installer bootstrap does not pin its source ref to SLACK_WATCH_VERSION' >&2
+  contract_failures=$((contract_failures + 1))
+fi
+
+if awk '
+  /^## 簡単インストール$/ { in_install = 1; next }
+  in_install && /^## / { exit }
+  in_install { print }
+' README.md | rg 'gh (api|auth)|private (repository|GitHub)' >/dev/null; then
+  echo 'README installer bootstrap still requires authenticated private access' >&2
+  contract_failures=$((contract_failures + 1))
+fi
+
+if rg '\bgh\b' install.sh >/dev/null; then
+  echo 'install.sh still depends on GitHub CLI' >&2
   contract_failures=$((contract_failures + 1))
 fi
 
@@ -92,43 +108,79 @@ awk '
 ' README.md >"$bootstrap_script"
 sh -n "$bootstrap_script"
 
-cat >"$test_root/bin/gh" <<'FAKE_GH'
+cat >"$test_root/bin/curl" <<'FAKE_CURL'
 #!/bin/sh
-printf '%s\n' "$*" >>"$FAKE_GH_LOG"
-if [ "${FAKE_GH_FAIL:-0}" = 1 ]; then
-  printf '%s\n' 'touch "$BOOTSTRAP_MARKER"'
-  exit 1
-fi
-cat <<'FAKE_INSTALLER'
+printf '%s\n' "$*" >>"$FAKE_CURL_LOG"
+output=
+write_out=
+url=
+while [ "$#" -gt 0 ]; do
+  case "$1" in
+    -o|--output)
+      output="$2"
+      shift 2
+      ;;
+    -w|--write-out)
+      write_out="$2"
+      shift 2
+      ;;
+    -*)
+      shift
+      ;;
+    *)
+      url="$1"
+      shift
+      ;;
+  esac
+done
+case "$url" in
+  https://github.com/bloom-and-co/slack-watch/releases/latest)
+    [ "$write_out" = "%{url_effective}" ] || exit 2
+    printf '%s\n' \
+      'https://github.com/bloom-and-co/slack-watch/releases/tag/v9.9.9'
+    ;;
+  https://raw.githubusercontent.com/bloom-and-co/slack-watch/*/install.sh)
+    [ -n "$output" ] || exit 2
+    if [ "${FAKE_CURL_FAIL:-0}" = 1 ]; then
+      printf '%s\n' 'touch "$BOOTSTRAP_MARKER"' >"$output"
+      exit 22
+    fi
+    cat >"$output" <<'FAKE_INSTALLER'
 #!/bin/sh
 printf '%s|%s\n' "$SLACK_WATCH_VERSION" "${SLACK_WATCH_INSTALL_DIR:-}" >"$BOOTSTRAP_MARKER"
 FAKE_INSTALLER
-FAKE_GH
-chmod +x "$test_root/bin/gh"
+    ;;
+  *)
+    exit 2
+    ;;
+esac
+FAKE_CURL
+chmod +x "$test_root/bin/curl"
 
 export PATH="$test_root/bin:$PATH"
-export FAKE_GH_LOG="$test_root/gh.log"
+export FAKE_CURL_LOG="$test_root/curl.log"
 export BOOTSTRAP_MARKER="$test_root/installer-ran"
 
-if FAKE_GH_FAIL=1 sh "$bootstrap_script"; then
-  echo 'README installer bootstrap succeeded after a failed GitHub API fetch' >&2
+if SLACK_WATCH_VERSION=v0.1.0 FAKE_CURL_FAIL=1 sh "$bootstrap_script"; then
+  echo 'README installer bootstrap succeeded after a failed public fetch' >&2
   exit 1
 fi
 if [ -e "$BOOTSTRAP_MARKER" ]; then
   echo 'README installer bootstrap executed a partial failed response' >&2
   exit 1
 fi
-grep -F 'contents/install.sh?ref=v0.1.0' "$FAKE_GH_LOG" >/dev/null
+grep -F 'bloom-and-co/slack-watch/v0.1.0/install.sh' "$FAKE_CURL_LOG" >/dev/null
 
-: >"$FAKE_GH_LOG"
+: >"$FAKE_CURL_LOG"
 SLACK_WATCH_INSTALL_DIR="$test_root/install" sh "$bootstrap_script"
-expected_bootstrap_result="v0.1.0|$test_root/install"
+expected_bootstrap_result="v9.9.9|$test_root/install"
 actual_bootstrap_result="$(cat "$BOOTSTRAP_MARKER")"
 [ "$actual_bootstrap_result" = "$expected_bootstrap_result" ] || {
   echo "README installer bootstrap environment mismatch: $actual_bootstrap_result" >&2
   exit 1
 }
-grep -F 'contents/install.sh?ref=v0.1.0' "$FAKE_GH_LOG" >/dev/null
+grep -F 'releases/latest' "$FAKE_CURL_LOG" >/dev/null
+grep -F 'bloom-and-co/slack-watch/v9.9.9/install.sh' "$FAKE_CURL_LOG" >/dev/null
 
 uses_count="$(rg '^\s*uses:' .github/workflows | wc -l | tr -d ' ')"
 [ "$uses_count" = 8 ] || fail "expected 8 pinned action uses, got $uses_count"
@@ -137,4 +189,4 @@ if rg '^\s*uses:' .github/workflows |
   fail "workflow contains an unapproved or unpinned action"
 fi
 
-echo "distribution contract checks: 26 passed"
+echo "distribution contract checks: 30 passed"
