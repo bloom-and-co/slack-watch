@@ -44,7 +44,7 @@
   - release build test exited 1 because `scripts/build-release.sh` did not exist.
 - Added a POSIX installer for the private repository. It maps Darwin/arm64, Linux/arm64 or aarch64, and Linux/amd64 or x86_64 to fixed release asset names, downloads with authenticated `gh`, verifies SHA-256, and renames a same-directory staging file into place.
 - Added a release builder for `darwin/arm64`, `linux/arm64`, and `linux/amd64`. Archives contain one executable named `slack-watch`; `checksums.txt` contains three entries.
-- Added permanent installer tests for all supported platform mappings, successful install, version override, unsupported platform, checksum mismatch, download failure, and same-directory final rename.
+- Added permanent installer tests for all supported platform mappings, default and custom install directories, successful install, version override, unsupported platform, checksum mismatch, download failure, and same-directory final rename.
 - Added permanent release tests for the three archives, executable mode, real Mach-O/ELF target formats, and checksum verification. Both suites run from `scripts/test-all.sh`.
 - Added PR/`main` CI and `v*` release workflows. `actions/checkout` is pinned to `3d3c42e5aac5ba805825da76410c181273ba90b1` (v7.0.1) and `actions/setup-go` to `b7ad1dad31e06c5925ef5d2fc7ad053ef454303e` (v7.0.0). CI has `contents: read`; only the release job has `contents: write`.
 - GitHub workflow decisions were checked against:
@@ -57,9 +57,10 @@
   - `6ac18a6` test(distribution): run installer and release checks
   - `eae2bc6` docs(distribution): document private release installation
   - `bd051d5` test(ticket): verify distribution contract
+  - `2b733d9` test(installer): verify default install directory
 - Final verification output:
   - `sh -n` / `bash -n`: pass, no output.
-  - installer tests: `5 passed`.
+  - installer tests: `6 passed`.
   - release build tests: `3 archives passed`; all three archive checksums reported `OK`.
   - direct cross-build: Darwin arm64 Mach-O, Linux arm64 ELF aarch64, Linux amd64 ELF x86-64.
   - `scripts/test-all.sh`: `Passed: 5 / 5` (fast-checks, installer, release build, Go test, Go build).
