@@ -16,17 +16,17 @@ Product Brief の「ローカル端末で `slack-watch tail` を起動してSlac
 
 ### What / Acceptance Criteria
 
-- [ ] AC 1: repo root の `README.md` を読むと、`slack-watch` が何をするCLIか、現在実装済みの範囲、未実装の範囲が分かる。
-- [ ] AC 2: `README.md` に、必要なSlack App設定・環境変数・scope・botをチャンネルへ参加させる前提が記載されている。
-- [ ] AC 3: `README.md` に、build/test/doctor/tail の具体的なコマンド例が記載されている。
-- [ ] AC 4: `README.md` に、NDJSON出力例と主要フィールド (`ts`, `thread_ts`, `root_ts`) の意味が記載されている。
-- [ ] AC 5: `README.md` に、token値をstdout/stderr/READMEへ書かない注意が記載されている。
-- [ ] AC 6: pull request と `main` push のGitHub Actionsでテストを実行し、`darwin/arm64`、`linux/arm64`、`linux/amd64` の3対象をcross-buildできる。
-- [ ] AC 7: `v*` tagのGitHub Actionsが3対象のarchiveとSHA-256 checksumをGitHub Releaseへ公開し、workflow権限は必要最小限に制限されている。
-- [ ] AC 8: install scriptはOS/CPUを判定し、対応archiveを一時ディレクトリへ取得し、SHA-256を検証してから、既定では `$HOME/.local/bin/slack-watch` へatomicに配置する。未対応環境、取得失敗、checksum不一致は非0で明示的に失敗する。
-- [ ] AC 9: private repositoryの認証済み利用者がREADME記載の1コマンドでinstall scriptを実行できる。repositoryをpublicへ変更する判断が承認された場合は、未認証の `curl -fsSL ... | sh` も記載し実動確認する。
-- [ ] AC 10: 初回releaseを公開し、実際のrelease assetを使って少なくとも現在のmacOS arm64環境でinstall後のbinary起動を確認する。
-- [ ] AC 11: `README.md` に簡単インストール、install先変更、version指定、source build、release方法、対応OS/CPUが記載されている。
+- [x] AC 1: repo root の `README.md` を読むと、`slack-watch` が何をするCLIか、現在実装済みの範囲、未実装の範囲が分かる。
+- [x] AC 2: `README.md` に、必要なSlack App設定・環境変数・scope・botをチャンネルへ参加させる前提が記載されている。
+- [x] AC 3: `README.md` に、build/test/doctor/tail の具体的なコマンド例が記載されている。
+- [x] AC 4: `README.md` に、NDJSON出力例と主要フィールド (`ts`, `thread_ts`, `root_ts`) の意味が記載されている。
+- [x] AC 5: `README.md` に、token値をstdout/stderr/READMEへ書かない注意が記載されている。
+- [x] AC 6: pull request と `main` push のGitHub Actionsでテストを実行し、`darwin/arm64`、`linux/arm64`、`linux/amd64` の3対象をcross-buildできる。
+- [x] AC 7: `v*` tagのGitHub Actionsが3対象のarchiveとSHA-256 checksumをGitHub Releaseへ公開し、workflow権限は必要最小限に制限されている。
+- [x] AC 8: install scriptはOS/CPUを判定し、対応archiveを一時ディレクトリへ取得し、SHA-256を検証してから、既定では `$HOME/.local/bin/slack-watch` へatomicに配置する。未対応環境、取得失敗、checksum不一致は非0で明示的に失敗する。
+- [x] AC 9: private repositoryの認証済み利用者がREADME記載の1コマンドでinstall scriptを実行できる。repositoryをpublicへ変更する判断が承認された場合は、未認証の `curl -fsSL ... | sh` も記載し実動確認する。
+- [x] AC 10: 初回releaseを公開し、実際のrelease assetを使って少なくとも現在のmacOS arm64環境でinstall後のbinary起動を確認する。
+- [x] AC 11: `README.md` に簡単インストール、install先変更、version指定、source build、release方法、対応OS/CPUが記載されている。
 
 ### Architectural Invariants check
 

@@ -1,6 +1,6 @@
 # Work Notes: 260803-033833-add-readme
 
-## Status: PDH-review
+## Status: PDH-human-review
 
 ## Scope change: release and installation
 
@@ -142,20 +142,31 @@ This attempt predates the approved release/install scope expansion and is not ev
 - Installed binary inspection: `Mach-O 64-bit executable arm64`. Running it with no arguments printed the CLI usage and exited `0`.
 - The Codex environment exported unsupported `C.UTF-8` locale variables, so macOS `perl`/`tar` emitted locale fallback warnings during the successful install. This did not affect checksum verification, extraction, installation, or startup.
 
+### Final independent verification (SHA `51f3e8b`)
+
+- AC verifier: `11 VERIFIED / 0 NOT VERIFIED`; Why end-to-end `VERIFIED`. The previous AC 2 gap is resolved by the concrete Slack Event Subscription and Bot Token Scope names.
+- QA: overall `PASS`; mandatory command groups `3 PASS / 3`.
+- Ticket-local runner: `fast-checks: 3 checks passed`; `distribution contract checks: 26 passed`.
+- Full suite: installer `6 passed`; release build `3 archives passed`; `Passed: 5 / 5`.
+- Uncached Go test: five packages `ok`, one package with no test files, zero failures.
+- GitHub Actions run `30785750200`: `completed` / `success`; private `v0.1.0` has all four expected assets uploaded and its annotated tag targets `f4048b6`.
+- Surface Observer evidence remains applicable because `f4048b6..51f3e8b` changes only README, ticket note, and the ticket-local test.
+- Evidence caveat only: no PR/`main`-event CI run exists yet; workflow trigger configuration is direct evidence and the same build/test path passed in the Release workflow. This is non-blocking for AC 6.
+
 ## PDH-verify. プロセスチェックリスト
 PDH-verify 完了検証時にチェックする。
 - [x] PDH-ticket-review: Why が product-brief.md に接続し、AC が観察可能で、ユーザ承認済み
 - [x] PDH-ticket-review: Design Decisions / Out-of-scope / Dependencies / Architectural Invariants check が確認済み
-- [ ] PDH-review: Directorが採用したCritical/Majorが解消し、非採用findingの分類根拠を記録
-- [ ] PDH-implement: implementor が論理単位ごとに commit し、mega-commit にしていない
-- [ ] PDH-implement: `scripts/test-all.sh` 全スイートパス確認済み
-- [ ] PDH-implement: 外部 provider 経由 path は実 API 200 確認済み (deferred の場合は明示記録)
-- [ ] PDH-implement: ticket の AC / Architectural Invariants / out-of-scope が implementor によって書き換えられていない
-- [ ] PDH-verify: AC 裏取り Agent が各 AC の実質達成を verify 済み
-- [ ] PDH-verify: Surface Observer 観察済み (純 backend ticket では skip 可、判断を 1 行記録)
-- [ ] PDH-verify: ドキュメント更新の要否を確認済み（必要なら `.agents/skills/pdh-update/SKILL.md` or `.claude/skills/pdh-update/SKILL.md`）
-- [ ] PDH-verify: technical-reference.md 突合済み（下の「Technical reference 更新」欄に記録）
-- [ ] PDH-human-review: ユーザに差分・検証結果・確認手順を提示し、人間レビューを依頼済み
+- [x] PDH-review: Directorが採用したCritical/Majorが解消し、非採用findingの分類根拠を記録
+- [x] PDH-implement: implementor が論理単位ごとに commit し、mega-commit にしていない
+- [x] PDH-implement: `scripts/test-all.sh` 全スイートパス確認済み
+- [x] PDH-implement: 外部 provider 経由 path は実 API 200 確認済み (deferred の場合は明示記録)
+- [x] PDH-implement: ticket の AC / Architectural Invariants / out-of-scope が implementor によって書き換えられていない
+- [x] PDH-verify: AC 裏取り Agent が各 AC の実質達成を verify 済み
+- [x] PDH-verify: Surface Observer 観察済み (純 backend ticket では skip 可、判断を 1 行記録)
+- [x] PDH-verify: ドキュメント更新の要否を確認済み（必要なら `.agents/skills/pdh-update/SKILL.md` or `.claude/skills/pdh-update/SKILL.md`）
+- [x] PDH-verify: technical-reference.md 突合済み（下の「Technical reference 更新」欄に記録）
+- [x] PDH-human-review: ユーザに差分・検証結果・確認手順を提示し、人間レビューを依頼済み
 - [ ] PDH-human-review: ユーザが確認手順を実施し、クローズを明示承認した
 
 ## Technical reference 更新
@@ -164,13 +175,16 @@ PDH-verify 完了検証時にチェックする。
 
 - Superseded docs-only decision: README追加だけの時点では更新不要だった。
 - Expanded scopeでは`technical-reference.md`を更新し、installer、release builder、CI/release workflows、supported assets、authenticated tag-pinned bootstrap、checksum/atomic replace contractを現在形として記録した。
+- Final verify fixはREADMEの既存Slack App設定を具体化したdocs/test変更であり、distribution architectureは変わらないためtechnical referenceの追加変更は不要。
 
 ## PDH-human-review. 人間レビュー
 <!-- agent は PDH-verify まで自動で進め、この stage で人間レビューを依頼する。
      ユーザの明示承認なしに PDH-close へ進まない。
      途中で疑問・判断不能・blocker・完了見込みなしが出た場合は、この stage まで待たずユーザに確認する。 -->
 
-- Human review pending. Present README diff and note that `scripts/test-all.sh` was attempted but did not complete because `go test ./...` hung after fast-checks passed.
+- Human review requested after AC `11/11 VERIFIED`, final QA `PASS`, private `v0.1.0` publication, and actual macOS arm64 release install confirmation.
+- User check: follow the authenticated one-command install in `README.md`, then run `slack-watch` and `slack-watch doctor` after setting the two Slack token environment variables.
+- Remaining close gate: explicit user approval. Do not run `ticket.sh close` before approval.
 
 ## Discoveries
 <!-- 実装中に発見した想定外の事実を記録する。
@@ -190,4 +204,4 @@ PDH-verify 完了検証時にチェックする。
 ## Resume Point
 <!-- 中断時の最終 commit・理由・再開手順を記録する（pdh-coding「中断手順」が正）。 -->
 
-- Resume from README implementation commit if interrupted. Re-check `README.md`, inspect `git status`, and either investigate Go test hang or ask user for close approval if docs are acceptable.
+- Resume at PDH-human-review. Latest implementation/verification HEAD before final record is `51f3e8b`; AC and QA are green. Confirm pushed branch state and wait for explicit user close approval.
