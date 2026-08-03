@@ -2,6 +2,7 @@
 set -eu
 
 REPOSITORY="bloom-and-co/slack-watch"
+REPOSITORY_URL="https://github.com/$REPOSITORY"
 PROGRAM="slack-watch"
 DOWNLOAD_DIR=""
 STAGING_FILE=""
@@ -51,13 +52,21 @@ case "$OS/$ARCH" in
     ;;
 esac
 
-command -v gh >/dev/null 2>&1 ||
-  fail "GitHub CLI (gh) is required for this private repository"
+command -v curl >/dev/null 2>&1 || fail "curl is required"
 
 VERSION="${SLACK_WATCH_VERSION:-}"
 if [ -z "$VERSION" ]; then
-  VERSION="$(gh release view --repo "$REPOSITORY" --json tagName --jq .tagName)" ||
+  LATEST_URL="$(curl -fsSL -o /dev/null -w '%{url_effective}' \
+    "$REPOSITORY_URL/releases/latest")" ||
     fail "failed to resolve the latest release"
+  case "$LATEST_URL" in
+    "$REPOSITORY_URL/releases/tag/"*)
+      VERSION="${LATEST_URL#"$REPOSITORY_URL/releases/tag/"}"
+      ;;
+    *)
+      fail "failed to resolve the latest release"
+      ;;
+  esac
 fi
 case "$VERSION" in
   v[0-9A-Za-z]*)
@@ -84,12 +93,14 @@ ARCHIVE="${PROGRAM}_${PLATFORM}.tar.gz"
 DOWNLOAD_DIR="$(mktemp -d "${TMPDIR:-/tmp}/slack-watch-install.XXXXXX")" ||
   fail "failed to create temporary directory"
 
-if ! gh release download "$VERSION" \
-  --repo "$REPOSITORY" \
-  --pattern "$ARCHIVE" \
-  --pattern checksums.txt \
-  --dir "$DOWNLOAD_DIR"; then
-  fail "failed to download release assets for $VERSION"
+RELEASE_URL="$REPOSITORY_URL/releases/download/$VERSION"
+if ! curl -fsSL -o "$DOWNLOAD_DIR/$ARCHIVE" "$RELEASE_URL/$ARCHIVE"; then
+  rm -f "$DOWNLOAD_DIR/$ARCHIVE"
+  fail "failed to download $ARCHIVE for $VERSION"
+fi
+if ! curl -fsSL -o "$DOWNLOAD_DIR/checksums.txt" "$RELEASE_URL/checksums.txt"; then
+  rm -f "$DOWNLOAD_DIR/checksums.txt"
+  fail "failed to download checksums.txt for $VERSION"
 fi
 
 [ -f "$DOWNLOAD_DIR/$ARCHIVE" ] ||
