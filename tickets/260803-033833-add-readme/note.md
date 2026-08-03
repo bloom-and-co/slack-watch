@@ -1,6 +1,6 @@
 # Work Notes: 260803-033833-add-readme
 
-## Status: PDH-implement
+## Status: PDH-human-review
 
 ## Scope change: release and installation
 
@@ -9,7 +9,7 @@
 - `gh repo view` confirmed `bloom-and-co/slack-watch` is private. Unauthenticated `raw.githubusercontent.com` and release downloads therefore cannot be the primary installer path without changing repository visibility.
 - Proposed default: keep the repository private, use an authenticated `gh api ... | sh` entrypoint, build checksummed release archives, and publish initial `v0.1.0` after approval.
 - 2026-08-03 user explicitly approved the revised AC with private visibility and initial version `v0.1.0`.
-- User allowed public visibility only if no secrets or Bloom-specific information existed. Local full-history audit found no committed `.env`, private key, or credential-shaped value, but did find reachable history containing real Slack channel name/ID, Bot name, message text, and workspace-specific verification notes. Public conversion was therefore rejected without history rewrite; implementation remains private.
+- Superseded initial decision: public conversion was rejected while the original history still contained workspace-specific verification evidence. The later user-authorized clean-history migration resolved this blocker.
 - 2026-08-03 user explicitly authorized deleting reachable history and force-overwriting refs. Ticket scope reopened to sanitize all public refs/history, replace personal commit email with a GitHub no-reply address, switch the installer to an unauthenticated public `curl` path, reissue `v0.1.0`, independently re-audit, and then make the repository public.
 - Before destructive work, all local heads, remote-tracking refs, and `v0.1.0` were saved to a mode-0600 bundle outside the repository at `../backups/slack-watch-pre-public-20260803.bundle`; `git bundle verify` passed.
 
@@ -174,6 +174,18 @@ This attempt predates the approved release/install scope expansion and is not ev
 - Surface Observer evidence remains applicable because `f4048b6..51f3e8b` changes only README, ticket note, and the ticket-local test.
 - Evidence caveat only: no PR/`main`-event CI run exists yet; workflow trigger configuration is direct evidence and the same build/test path passed in the Release workflow. This is non-blocking for AC 6.
 
+### Public migration final evidence (source SHA `1ff387e`)
+
+- The original GitHub repository was renamed to `bloom-and-co/slack-watch-private-history-20260803` and remains `PRIVATE`; unauthenticated API access returns `404`.
+- A new `bloom-and-co/slack-watch` was created as `PUBLIC` with only sanitized `main`, the current feature branch, and annotated `v0.1.0`. No `refs/pull/*` is advertised.
+- Main CI run `30789686846`: `success`; test job and all three cross-build jobs passed. This supersedes the prior AC 6 evidence caveat with a real `main` push execution.
+- Release run `30789704178`: `success`; full suite `Passed: 5 / 5`, installer `9 passed`, release build `3 archives passed`, and publication succeeded.
+- Public `v0.1.0` contains `checksums.txt` and three uploaded archives. The annotated tag and release source dereference to the sanitized source SHA.
+- Unauthenticated README bootstrap ran under `env -i`, installed the actual public macOS arm64 asset, and started the Mach-O arm64 binary with exit `0`. Sanitized `doctor` exited `78`, kept stdout empty, and printed no token value.
+- Independent QA: `PASS`; ticket-local `30 passed`, full suite `5 / 5`, uncached Go test five packages `ok`, three public asset checksums `OK`, and public bootstrap/install/startup all passed.
+- Independent final public audit: `PUBLIC-SAFE`, blocker `0`. A fresh clone scanned 33 commits and 108 unique blobs; old object prefixes, old pull refs, workspace-specific values, personal email, credential/key material, and tracked `.env` each had zero matches.
+- Non-blocking audit recommendation: retain automated secret scanning and repeat reachable-history auditing before future visibility or release migrations.
+
 ## PDH-verify. プロセスチェックリスト
 PDH-verify 完了検証時にチェックする。
 - [x] PDH-ticket-review: Why が product-brief.md に接続し、AC が観察可能で、ユーザ承認済み
@@ -197,14 +209,15 @@ PDH-verify 完了検証時にチェックする。
 - Superseded docs-only decision: README追加だけの時点では更新不要だった。
 - Expanded scopeでは`technical-reference.md`を更新し、installer、release builder、CI/release workflows、supported assets、authenticated tag-pinned bootstrap、checksum/atomic replace contractを現在形として記録した。
 - Final verify fixはREADMEの既存Slack App設定を具体化したdocs/test変更であり、distribution architectureは変わらないためtechnical referenceの追加変更は不要。
+- Public migrationで`technical-reference.md`を再更新し、installer/bootstrapの取得経路を認証済み`gh`からpublic `curl`へ同期した。checksum/atomic replace contractは不変。
 
 ## PDH-human-review. 人間レビュー
 <!-- agent は PDH-verify まで自動で進め、この stage で人間レビューを依頼する。
      ユーザの明示承認なしに PDH-close へ進まない。
      途中で疑問・判断不能・blocker・完了見込みなしが出た場合は、この stage まで待たずユーザに確認する。 -->
 
-- Human review requested after AC `11/11 VERIFIED`, final QA `PASS`, private `v0.1.0` publication, and actual macOS arm64 release install confirmation.
-- User check: follow the authenticated one-command install in `README.md`, then run `slack-watch` and `slack-watch doctor` after setting the two Slack token environment variables.
+- Human review requested after AC `12/12`, final QA `PASS`, independent `PUBLIC-SAFE` audit, public `v0.1.0` publication, real `main` CI, and actual unauthenticated macOS arm64 release install confirmation.
+- User check: open the public README, run its guarded curl-based one-command install without GitHub login, then run `slack-watch`. Run `slack-watch doctor` after setting the two Slack token environment variables.
 - Remaining close gate: explicit user approval. Do not run `ticket.sh close` before approval.
 
 ## Discoveries
@@ -217,6 +230,7 @@ PDH-verify 完了検証時にチェックする。
 - The previous Go "hang" did not reproduce after the release builder completed its first cold cross-compiles. The first uncached build advanced slowly through all three targets and completed; subsequent `scripts/test-all.sh` runs completed in about 10-15 seconds. An uncached test run with a 60-second Go timeout also passed, so no causal link to this ticket's shell/workflow/docs changes was found.
 - Superseded: before tag publication, GitHub Actions and AC 10 were externally unverified. Release run `30785750200` and the actual macOS arm64 release install now provide that evidence.
 - GitHub Actions run `30785479719`, job `91598106060`, exposed a platform-dependent `file(1)` output order: Ubuntu reports the Darwin binary as `Mach-O 64-bit` and `arm64` in a different order from macOS. Binary format and architecture remain independent required facts.
+- During final local verification, iCloud evicted the repo and workspace Go SDK into dataless placeholders, producing kernel I/O waits. Hydrating/copying the repo outside iCloud and freshly extracting the Go SDK resolved the environment issue; both local and GitHub-hosted suites passed afterward.
 
 ## Open Questions
 <!-- 実装中の可逆な迷いと採用した default 値を検出時点で append する
@@ -225,4 +239,4 @@ PDH-verify 完了検証時にチェックする。
 ## Resume Point
 <!-- 中断時の最終 commit・理由・再開手順を記録する（pdh-coding「中断手順」が正）。 -->
 
-- Resume at PDH-human-review. Latest implementation/verification HEAD before final record is `51f3e8b`; AC and QA are green. Confirm pushed branch state and wait for explicit user close approval.
+- Resume at PDH-human-review. Public repository, release, CI, QA, and public-safety audit are green. Confirm the final documentation-only record is pushed and wait for explicit user close approval.
