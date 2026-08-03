@@ -1,6 +1,6 @@
 # Work Notes: 260803-033833-add-readme
 
-## Status: PDH-human-review
+## Status: PDH-ticket-review
 
 ## Scope change: release and installation
 
@@ -10,6 +10,8 @@
 - Proposed default: keep the repository private, use an authenticated `gh api ... | sh` entrypoint, build checksummed release archives, and publish initial `v0.1.0` after approval.
 - 2026-08-03 user explicitly approved the revised AC with private visibility and initial version `v0.1.0`.
 - User allowed public visibility only if no secrets or Bloom-specific information existed. Local full-history audit found no committed `.env`, private key, or credential-shaped value, but did find reachable history containing real Slack channel name/ID, Bot name, message text, and workspace-specific verification notes. Public conversion was therefore rejected without history rewrite; implementation remains private.
+- 2026-08-03 user explicitly authorized deleting reachable history and force-overwriting refs. Ticket scope reopened to sanitize all public refs/history, replace personal commit email with a GitHub no-reply address, switch the installer to an unauthenticated public `curl` path, reissue `v0.1.0`, independently re-audit, and then make the repository public.
+- Before destructive work, all local heads, remote-tracking refs, and `v0.1.0` were saved to a mode-0600 bundle outside the repository at `../backups/slack-watch-pre-public-20260803.bundle`; `git bundle verify` passed.
 
 ## PDH-ticket-review. Ticket contract check
 <!-- 実装前に ticket の契約を確認する。
@@ -21,6 +23,9 @@
 - AC は `README.md` の記載内容として観察可能。
 - Design Decisions / Out-of-scope / Architectural Invariants check は docs-only 実装に十分。
 - User request 「readmeも書いて」により README 追加は承認済み。クローズは明示承認待ち。
+- Public scope review: AC 9 is observable through an unauthenticated README bootstrap and actual public release install. AC 12 is observable through current-tree/full-history scans, sanitized author/tagger metadata, remote ref enumeration, independent audit, and GitHub visibility metadata.
+- Destructive boundary: user explicitly approved force overwrite. A verified local bundle is the rollback artifact; remote branch/tag deletion or force-update is limited to `bloom-and-co/slack-watch` refs discovered before rewrite.
+- Secrets boundary: ignored local `.env` and token values are not read, copied, committed, bundled into release assets, or included in audit reports.
 
 ## PDH-implement. 実装ログ
 <!-- 1 agent が investigate + implement + tests を 1 session で完遂する。

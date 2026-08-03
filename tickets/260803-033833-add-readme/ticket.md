@@ -12,7 +12,7 @@ canceled_at: null # Do not modify manually
 
 ### Why
 
-Product Brief の「ローカル端末で `slack-watch tail` を起動してSlackイベントをNDJSONとして扱う」流れを、初見の利用者がrepo rootで把握し、macOS / Linuxへ短い手順で導入できるようにする。
+Product Brief の「ローカル端末で `slack-watch tail` を起動してSlackイベントをNDJSONとして扱う」流れを、初見の利用者がrepo rootで把握し、macOS / Linuxへ認証なしの短い手順で導入できるようにする。
 
 ### What / Acceptance Criteria
 
@@ -24,9 +24,10 @@ Product Brief の「ローカル端末で `slack-watch tail` を起動してSlac
 - [x] AC 6: pull request と `main` push のGitHub Actionsでテストを実行し、`darwin/arm64`、`linux/arm64`、`linux/amd64` の3対象をcross-buildできる。
 - [x] AC 7: `v*` tagのGitHub Actionsが3対象のarchiveとSHA-256 checksumをGitHub Releaseへ公開し、workflow権限は必要最小限に制限されている。
 - [x] AC 8: install scriptはOS/CPUを判定し、対応archiveを一時ディレクトリへ取得し、SHA-256を検証してから、既定では `$HOME/.local/bin/slack-watch` へatomicに配置する。未対応環境、取得失敗、checksum不一致は非0で明示的に失敗する。
-- [x] AC 9: private repositoryの認証済み利用者がREADME記載の1コマンドでinstall scriptを実行できる。repositoryをpublicへ変更する判断が承認された場合は、未認証の `curl -fsSL ... | sh` も記載し実動確認する。
+- [ ] AC 9: public repositoryの利用者がREADME記載の未認証 `curl -fsSL ... | sh` 1コマンドでinstall scriptを実行でき、実release assetからのinstallを実動確認する。
 - [x] AC 10: 初回releaseを公開し、実際のrelease assetを使って少なくとも現在のmacOS arm64環境でinstall後のbinary起動を確認する。
 - [x] AC 11: `README.md` に簡単インストール、install先変更、version指定、source build、release方法、対応OS/CPUが記載されている。
+- [ ] AC 12: current treeとpublicに到達可能な全branch/tag historyから実Slack workspace固有情報と個人emailを除去し、独立監査後にrepositoryをpublicへ変更する。secret値やlocal `.env` は公開しない。
 
 ### Architectural Invariants check
 
@@ -39,7 +40,7 @@ AI-1 CLI lifecycle、AI-2 stdout NDJSON、AI-3 No implicit LLM、AI-8 self-loop 
 - Goのcross compileを使い、成果物は `darwin/arm64`、`linux/arm64`、`linux/amd64` の3対象に限定する。
 - archiveは固定名でreleaseへ添付し、installerは対応するSHA-256 checksumを検証する。
 - install先の既定値は管理者権限を必要としない `$HOME/.local/bin` とし、環境変数で変更可能にする。
-- repositoryはprivateのまま維持し、認証済みGitHub CLIを使う1コマンドをREADMEの主経路とする。
+- repositoryは全reachable historyの公開安全性を独立監査した後にpublicへ変更し、`curl`を使う未認証1コマンドをREADMEの主経路とする。
 - 初回GitHub Release tagは `v0.1.0` とする。
 
 ### Out-of-scope
@@ -49,7 +50,7 @@ AI-1 CLI lifecycle、AI-2 stdout NDJSON、AI-3 No implicit LLM、AI-8 self-loop 
 - Homebrew formula / tap
 - Windows、macOS amd64向けbinary
 - macOS code signing / notarization
-- repository visibility変更（明示承認された場合を除く）
+- Homebrew以外のpackage registryへの追加
 
 ▼ 以下は該当する情報がある場合のみ ▼
 
@@ -62,7 +63,7 @@ User requests:
 
 ### Resolved Decisions
 
-- Repository visibility: privateのまま進める。reachable Git historyに実Slack channel名/ID、Bot名、実メッセージ本文を含む検証記録があるため、履歴書き換えなしのpublic化は行わない。
+- Repository visibility: userがreachable historyの削除とforce overwriteを明示承認したため、実Slack固有情報と個人emailを全reachable refsから除去し、再監査後にpublicへ変更する。
 - Initial version: `v0.1.0`。2026-08-03 user approved revised AC with this version.
 
 ### Dependencies
