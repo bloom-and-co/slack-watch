@@ -29,9 +29,62 @@
 - 画像やファイルのダウンロード
 - OS daemon / service登録
 
+## 対応環境
+
+GitHub Releaseでは次のbinaryを配布します。
+
+| OS | CPU | Release asset |
+| --- | --- | --- |
+| macOS | Apple Silicon (`arm64`) | `slack-watch_darwin_arm64.tar.gz` |
+| Linux | ARM64 (`arm64` / `aarch64`) | `slack-watch_linux_arm64.tar.gz` |
+| Linux | x86-64 (`amd64` / `x86_64`) | `slack-watch_linux_amd64.tar.gz` |
+
+WindowsとmacOS Intel (`amd64`) は現在対象外です。macOS binaryのcode signing / notarizationも未対応です。
+
+## 簡単インストール
+
+このrepositoryはprivateです。repositoryのread権限を持つGitHubアカウントで、先に[GitHub CLI](https://cli.github.com/)へloginしてください。
+
+```sh
+gh auth status
+```
+
+最新版を1コマンドでinstallします。
+
+```sh
+gh api repos/bloom-and-co/slack-watch/contents/install.sh \
+  -H 'Accept: application/vnd.github.raw+json' | sh
+```
+
+installerはOS/CPUに合うGitHub Release assetと `checksums.txt` を認証済みの `gh` で取得します。SHA-256一致を確認した後、既定では `$HOME/.local/bin/slack-watch` へ同一directory内のstaging fileから配置します。
+
+`$HOME/.local/bin` が `PATH` にない場合:
+
+```sh
+export PATH="$HOME/.local/bin:$PATH"
+```
+
+install先を変更する:
+
+```sh
+gh api repos/bloom-and-co/slack-watch/contents/install.sh \
+  -H 'Accept: application/vnd.github.raw+json' |
+  SLACK_WATCH_INSTALL_DIR="$HOME/bin" sh
+```
+
+versionを指定する:
+
+```sh
+gh api repos/bloom-and-co/slack-watch/contents/install.sh \
+  -H 'Accept: application/vnd.github.raw+json' |
+  SLACK_WATCH_VERSION=v0.1.0 sh
+```
+
+未対応platform、release asset取得失敗、checksum不一致ではinstallせず非ゼロ終了します。private repositoryのため、未認証の `curl ... | sh` は利用できません。
+
 ## 必要なもの
 
-- Go `1.26.5`
+- 認証済みのGitHub CLI（releaseからinstallする場合）
 - Slack workspaceへinstall済みのCustom App
 - Socket Mode有効化
 - `SLACK_APP_TOKEN` に入れるapp-level token
@@ -84,7 +137,9 @@ set -a
 set +a
 ```
 
-## Build
+## Source build
+
+sourceからbuildする場合はGo `1.26.5` が必要です。
 
 ```sh
 go build -o ./slack-watch ./cmd/slack-watch
@@ -97,6 +152,8 @@ go build -o ./slack-watch ./cmd/slack-watch
 ```sh
 scripts/test-all.sh
 ```
+
+このsuiteにはGo unit test/buildに加えて、installerの成功・失敗経路と3 platformのrelease archive検証が含まれます。
 
 race check:
 
@@ -222,6 +279,23 @@ message edit、message delete、join、leaveなど、通常messageではないsu
 | `73` | 同じprofileの `tail` が既に起動中 |
 | `77` | Slack authentication、permission、channel access error |
 | `78` | 設定不足または未実装のstateful mode |
+
+## Release
+
+`v*` tagをpushすると `.github/workflows/release.yml` が全testを実行し、3 platformのarchiveと `checksums.txt` をGitHub Releaseへ公開します。初回releaseは `v0.1.0` です。
+
+```sh
+git tag v0.1.0
+git push origin v0.1.0
+```
+
+releaseを作らずに同じassetをローカル生成する:
+
+```sh
+scripts/build-release.sh v0.1.0 dist
+```
+
+CIはpull requestと `main` pushで全testと3 platformのcross-buildを実行します。workflowの `GITHUB_TOKEN` は、CIでは `contents: read`、releaseを作るjobだけ `contents: write` に制限しています。GitHubのpermission仕様は[Workflow syntax](https://docs.github.com/en/actions/reference/workflows-and-actions/workflow-syntax#permissions)、release commandは[`gh release create`](https://cli.github.com/manual/gh_release_create)を参照してください。
 
 ## 開発メモ
 

@@ -12,6 +12,10 @@ Current implementation is a Go CLI with live Socket Mode streaming only. SQLite 
 - `internal/socketmode`: Socket Mode WebSocket runner. Opens a Socket Mode URL, ACKs envelopes, filters/dedupes live events, writes NDJSON, and reconnects after read failure.
 - `internal/slackevents`: Slack message event normalization into `slack-watch.event.v1` NDJSON.
 - `internal/profilelock`: profile-level non-blocking `flock` used by `tail`.
+- `install.sh`: authenticated private-repository installer. Resolves the current platform, downloads fixed-name release assets with `gh`, verifies SHA-256, and atomically replaces the installed binary.
+- `scripts/build-release.sh`: cross-builds and packages the three supported Go targets with a checksum manifest.
+- `.github/workflows/ci.yml`: runs the full suite and cross-build matrix for pull requests and `main`.
+- `.github/workflows/release.yml`: runs tests and publishes tag-matched release assets with the GitHub-hosted runner's `gh` CLI.
 
 ## CLI surface
 
@@ -52,6 +56,29 @@ Top-level messages use `root_ts = ts`. Thread replies include `thread_ts` and us
 
 Optional empty fields are omitted. `url_private`, token values, and file bodies are not emitted by `internal/slackevents`.
 
+## Distribution
+
+Supported release targets:
+
+```text
+darwin/arm64
+linux/arm64
+linux/amd64
+```
+
+Release asset names do not include the version because every GitHub Release has its own asset namespace:
+
+```text
+slack-watch_darwin_arm64.tar.gz
+slack-watch_linux_arm64.tar.gz
+slack-watch_linux_amd64.tar.gz
+checksums.txt
+```
+
+The repository remains private. The documented install entrypoint reads `install.sh` through authenticated `gh api`; the script then uses authenticated `gh release view` and `gh release download`. `SLACK_WATCH_VERSION` selects a tag and `SLACK_WATCH_INSTALL_DIR` overrides the default `$HOME/.local/bin`.
+
+The installer validates the selected archive against `checksums.txt` before extracting it. The final binary is copied to a staging file created inside the destination directory, made executable, and renamed to `slack-watch`, so an existing installation is preserved on download or checksum failure.
+
 ## Design decisions
 
 - Go is the implementation language because the target deliverable is a macOS / Linux single binary CLI. 2026-07-30 / initial setup.
@@ -60,9 +87,11 @@ Optional empty fields are omitted. `url_private`, token values, and file bodies 
 - The CLI uses `SLACK_APP_TOKEN` for `apps.connections.open` and `SLACK_BOT_TOKEN` for `auth.test`. Token values must not be printed. 2026-07-30 / 260730-081428-stream-live-slack-messages.
 - Same-profile `tail` concurrency is prevented with a local non-blocking file lock. 2026-07-30 / 260730-081428-stream-live-slack-messages.
 - `tail --channel` uses a minimal history read as a preflight check so missing channel visibility fails before the long-running Socket Mode wait. Channel names require Slack scopes that allow `conversations.list` over the desired conversation types. 2026-07-30 / 260730-081428-stream-live-slack-messages.
+- Distribution uses fixed-name archives for `darwin/arm64`, `linux/arm64`, and `linux/amd64`, plus SHA-256 checksums. The private repository is installed through authenticated GitHub CLI access. 2026-08-03 / 260803-033833-add-readme.
 
 ## 実装の注意・地雷
 
 - Do not commit Slack token values, webhook URLs, sample real workspace IDs, or captured private Slack message bodies.
 - `go build ./cmd/slack-watch` writes a `slack-watch` binary in the repository root; use `go build -o <tmp-path> ./cmd/slack-watch` or rely on `scripts/test-all.sh`.
 - Real Slack verification requires `SLACK_APP_TOKEN` and `SLACK_BOT_TOKEN`; absent credentials are recorded as deferred evidence, not as a pass.
+- A `v*` tag push publishes a release. Do not push a release tag until the intended commit and generated asset checksums have been reviewed.
