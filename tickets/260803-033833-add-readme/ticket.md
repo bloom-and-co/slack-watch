@@ -39,7 +39,8 @@ AI-1 CLI lifecycle、AI-2 stdout NDJSON、AI-3 No implicit LLM、AI-8 self-loop 
 - Goのcross compileを使い、成果物は `darwin/arm64`、`linux/arm64`、`linux/amd64` の3対象に限定する。
 - archiveは固定名でreleaseへ添付し、installerは対応するSHA-256 checksumを検証する。
 - install先の既定値は管理者権限を必要としない `$HOME/.local/bin` とし、環境変数で変更可能にする。
-- repositoryは現在privateのため、既定案では認証済みGitHub CLIを使う1コマンドをREADMEの主経路とする。
+- repositoryはprivateのまま維持し、認証済みGitHub CLIを使う1コマンドをREADMEの主経路とする。
+- 初回GitHub Release tagは `v0.1.0` とする。
 
 ### Out-of-scope
 
@@ -59,10 +60,10 @@ User requests:
 - 「readmeも書いて」
 - 「github actionsの設定でもいいので、macos arm, linux arm/x86のbuildをして簡単にインストールできるようにしてreadmeにも書いて。curl ...|shとかで簡単にインストールできるようにしておいてほしい」
 
-### Open Decision
+### Resolved Decisions
 
-- Repository visibility: 現在はprivate。privateのまま `gh api ... | sh` を主経路にするか、publicへ変更して通常の `curl -fsSL ... | sh` を主経路にするか、実装前にユーザ承認が必要。
-- Initial version: 最初のGitHub Release tagは `v0.1.0` を推奨。別versionを使う場合は実装前に確定する。
+- Repository visibility: privateのまま進める。reachable Git historyに実Slack channel名/ID、Bot名、実メッセージ本文を含む検証記録があるため、履歴書き換えなしのpublic化は行わない。
+- Initial version: `v0.1.0`。2026-08-03 user approved revised AC with this version.
 
 ### Dependencies
 <!-- この ticket に着手するために完了が必要な他の ticket。
