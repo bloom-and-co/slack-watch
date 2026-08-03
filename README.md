@@ -49,12 +49,23 @@ WindowsとmacOS Intel (`amd64`) は現在対象外です。macOS binaryのcode s
 gh auth status
 ```
 
-最新版を1コマンドでinstallします。
+`v0.1.0` のinstallerとrelease assetを同じtagに固定してinstallします。
 
+<!-- slack-watch-bootstrap:start -->
 ```sh
-gh api repos/bloom-and-co/slack-watch/contents/install.sh \
-  -H 'Accept: application/vnd.github.raw+json' | sh
+SLACK_WATCH_VERSION=v0.1.0 sh -c '
+set -eu
+installer="$(mktemp)"
+cleanup() { rm -f "$installer"; }
+trap cleanup 0
+trap "exit 1" HUP INT TERM
+gh api \
+  "repos/bloom-and-co/slack-watch/contents/install.sh?ref=$SLACK_WATCH_VERSION" \
+  -H "Accept: application/vnd.github.raw+json" >"$installer"
+sh "$installer"
+'
 ```
+<!-- slack-watch-bootstrap:end -->
 
 installerはOS/CPUに合うGitHub Release assetと `checksums.txt` を認証済みの `gh` で取得します。SHA-256一致を確認した後、既定では `$HOME/.local/bin/slack-watch` へ同一directory内のstaging fileから配置します。
 
@@ -67,20 +78,21 @@ export PATH="$HOME/.local/bin:$PATH"
 install先を変更する:
 
 ```sh
-gh api repos/bloom-and-co/slack-watch/contents/install.sh \
-  -H 'Accept: application/vnd.github.raw+json' |
-  SLACK_WATCH_INSTALL_DIR="$HOME/bin" sh
+SLACK_WATCH_INSTALL_DIR="$HOME/bin" \
+SLACK_WATCH_VERSION=v0.1.0 sh -c '
+set -eu
+installer="$(mktemp)"
+cleanup() { rm -f "$installer"; }
+trap cleanup 0
+trap "exit 1" HUP INT TERM
+gh api \
+  "repos/bloom-and-co/slack-watch/contents/install.sh?ref=$SLACK_WATCH_VERSION" \
+  -H "Accept: application/vnd.github.raw+json" >"$installer"
+sh "$installer"
+'
 ```
 
-versionを指定する:
-
-```sh
-gh api repos/bloom-and-co/slack-watch/contents/install.sh \
-  -H 'Accept: application/vnd.github.raw+json' |
-  SLACK_WATCH_VERSION=v0.1.0 sh
-```
-
-未対応platform、release asset取得失敗、checksum不一致ではinstallせず非ゼロ終了します。private repositoryのため、未認証の `curl ... | sh` は利用できません。
+別versionをinstallする場合は、同じentrypointの `SLACK_WATCH_VERSION` を対象tagへ変更します。GitHub APIからinstallerを一時fileへ完全取得できた場合だけ実行します。未対応platform、installerまたはrelease assetの取得失敗、checksum不一致ではinstallせず非ゼロ終了します。private repositoryのため、未認証の `curl ... | sh` は利用できません。
 
 ## 必要なもの
 
@@ -164,7 +176,7 @@ go test -race ./...
 ## Slack credential確認
 
 ```sh
-./slack-watch doctor
+slack-watch doctor
 ```
 
 成功時は次のようなJSONをstdoutへ出します。
@@ -180,7 +192,7 @@ go test -race ./...
 基本:
 
 ```sh
-./slack-watch tail --no-state
+slack-watch tail --no-state
 ```
 
 現在の実装ではSQLite catch-upが未実装なので、`--no-state` が必須です。
@@ -188,14 +200,14 @@ go test -race ./...
 チャンネルが分かっている場合は、Socket Mode接続前に可視性チェックできます。
 
 ```sh
-./slack-watch tail --no-state --channel C0123456789
+slack-watch tail --no-state --channel C0123456789
 ```
 
 `--channel` にはSlack channel IDまたはチャンネル名を渡せます。
 
 ```sh
-./slack-watch tail --no-state --channel example-channel
-./slack-watch tail --no-state --channel '#example-channel'
+slack-watch tail --no-state --channel example-channel
+slack-watch tail --no-state --channel '#example-channel'
 ```
 
 IDらしい値はまずIDとして `conversations.history` で確認します。その確認に失敗した場合、または値がSlack channel IDらしくない場合は、`conversations.list` で名前解決し、解決したchannel IDを再度 `conversations.history` で確認します。Botがそのチャンネルを見えない、または読めない場合は、Socket Mode待機に入る前に非ゼロ終了します。
@@ -203,25 +215,25 @@ IDらしい値はまずIDとして `conversations.history` で確認します。
 Bot自身の投稿も出力する:
 
 ```sh
-./slack-watch tail --no-state --include-self --channel C0123456789
+slack-watch tail --no-state --include-self --channel C0123456789
 ```
 
 1 eventだけ受け取って終了:
 
 ```sh
-./slack-watch tail --no-state --once --channel C0123456789
+slack-watch tail --no-state --once --channel C0123456789
 ```
 
 N event受け取って終了:
 
 ```sh
-./slack-watch tail --no-state --max-events 2 --channel C0123456789
+slack-watch tail --no-state --max-events 2 --channel C0123456789
 ```
 
 profileを分ける:
 
 ```sh
-./slack-watch tail --no-state --profile work --channel C0123456789
+slack-watch tail --no-state --profile work --channel C0123456789
 ```
 
 同一profileでは、同時に1つの `tail` だけが起動できます。
@@ -258,13 +270,13 @@ stdoutにはNDJSONだけを出します。ログ、警告、エラーはstderr�
 デフォルトでは、自分のBotが投稿したmessageはself loop防止のため出力しません。
 
 ```sh
-./slack-watch tail --no-state --channel C0123456789
+slack-watch tail --no-state --channel C0123456789
 ```
 
 Bot自身の投稿を使って検証する場合や、自分の投稿も明示的に読みたい場合は `--include-self` を使います。
 
 ```sh
-./slack-watch tail --no-state --include-self --channel C0123456789
+slack-watch tail --no-state --include-self --channel C0123456789
 ```
 
 message edit、message delete、join、leaveなど、通常messageではないsubtypeは通常messageとして出力しません。

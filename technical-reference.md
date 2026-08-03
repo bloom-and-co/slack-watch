@@ -75,7 +75,7 @@ slack-watch_linux_amd64.tar.gz
 checksums.txt
 ```
 
-The repository remains private. The documented install entrypoint reads `install.sh` through authenticated `gh api`; the script then uses authenticated `gh release view` and `gh release download`. `SLACK_WATCH_VERSION` selects a tag and `SLACK_WATCH_INSTALL_DIR` overrides the default `$HOME/.local/bin`.
+The repository remains private. The documented install entrypoint sets `SLACK_WATCH_VERSION`, reads `install.sh` from the matching Git tag through authenticated `gh api`, and writes the complete response to a temporary file before executing it. A failed API request returns non-zero and its partial output is never executed. The installer receives the same `SLACK_WATCH_VERSION` for authenticated `gh release view` and `gh release download`; `SLACK_WATCH_INSTALL_DIR` overrides the default `$HOME/.local/bin`.
 
 The installer validates the selected archive against `checksums.txt` before extracting it. The final binary is copied to a staging file created inside the destination directory, made executable, and renamed to `slack-watch`, so an existing installation is preserved on download or checksum failure.
 
@@ -87,7 +87,7 @@ The installer validates the selected archive against `checksums.txt` before extr
 - The CLI uses `SLACK_APP_TOKEN` for `apps.connections.open` and `SLACK_BOT_TOKEN` for `auth.test`. Token values must not be printed. 2026-07-30 / 260730-081428-stream-live-slack-messages.
 - Same-profile `tail` concurrency is prevented with a local non-blocking file lock. 2026-07-30 / 260730-081428-stream-live-slack-messages.
 - `tail --channel` uses a minimal history read as a preflight check so missing channel visibility fails before the long-running Socket Mode wait. Channel names require Slack scopes that allow `conversations.list` over the desired conversation types. 2026-07-30 / 260730-081428-stream-live-slack-messages.
-- Distribution uses fixed-name archives for `darwin/arm64`, `linux/arm64`, and `linux/amd64`, plus SHA-256 checksums. The private repository is installed through authenticated GitHub CLI access. 2026-08-03 / 260803-033833-add-readme.
+- Distribution uses fixed-name archives for `darwin/arm64`, `linux/arm64`, and `linux/amd64`, plus SHA-256 checksums. The private repository is installed through authenticated GitHub CLI access, with the bootstrap source and release assets pinned to the same explicit tag. The executable distribution contract check covers fetch failure, partial-response non-execution, and version/ref propagation. 2026-08-03 / 260803-033833-add-readme.
 
 ## 実装の注意・地雷
 
