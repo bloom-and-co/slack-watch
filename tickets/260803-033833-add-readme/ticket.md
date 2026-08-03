@@ -1,7 +1,7 @@
 ---
 priority: 2
 base_branch: default  # Override base branch for start/close (default: use default_branch from config)
-description: "Add README for slack-watch"
+description: "Document and automate slack-watch installation"
 created_at: "2026-08-03T03:38:33Z"
 started_at: 2026-08-03T03:39:57Z # Do not modify manually
 closed_at: null   # Do not modify manually
@@ -12,7 +12,7 @@ canceled_at: null # Do not modify manually
 
 ### Why
 
-Product Brief の「ローカル端末で `slack-watch tail` を起動してSlackイベントをNDJSONとして扱う」流れを、初見の利用者がrepo rootで把握できるようにする。
+Product Brief の「ローカル端末で `slack-watch tail` を起動してSlackイベントをNDJSONとして扱う」流れを、初見の利用者がrepo rootで把握し、macOS / Linuxへ短い手順で導入できるようにする。
 
 ### What / Acceptance Criteria
 
@@ -21,28 +21,48 @@ Product Brief の「ローカル端末で `slack-watch tail` を起動してSlac
 - [ ] AC 3: `README.md` に、build/test/doctor/tail の具体的なコマンド例が記載されている。
 - [ ] AC 4: `README.md` に、NDJSON出力例と主要フィールド (`ts`, `thread_ts`, `root_ts`) の意味が記載されている。
 - [ ] AC 5: `README.md` に、token値をstdout/stderr/READMEへ書かない注意が記載されている。
+- [ ] AC 6: pull request と `main` push のGitHub Actionsでテストを実行し、`darwin/arm64`、`linux/arm64`、`linux/amd64` の3対象をcross-buildできる。
+- [ ] AC 7: `v*` tagのGitHub Actionsが3対象のarchiveとSHA-256 checksumをGitHub Releaseへ公開し、workflow権限は必要最小限に制限されている。
+- [ ] AC 8: install scriptはOS/CPUを判定し、対応archiveを一時ディレクトリへ取得し、SHA-256を検証してから、既定では `$HOME/.local/bin/slack-watch` へatomicに配置する。未対応環境、取得失敗、checksum不一致は非0で明示的に失敗する。
+- [ ] AC 9: private repositoryの認証済み利用者がREADME記載の1コマンドでinstall scriptを実行できる。repositoryをpublicへ変更する判断が承認された場合は、未認証の `curl -fsSL ... | sh` も記載し実動確認する。
+- [ ] AC 10: 初回releaseを公開し、実際のrelease assetを使って少なくとも現在のmacOS arm64環境でinstall後のbinary起動を確認する。
+- [ ] AC 11: `README.md` に簡単インストール、install先変更、version指定、source build、release方法、対応OS/CPUが記載されている。
 
 ### Architectural Invariants check
 
-AI-1 CLI lifecycle、AI-2 stdout NDJSON、AI-3 No implicit LLM、AI-8 self-loop prevention、AI-12 token非表示と矛盾しない。
+AI-1 CLI lifecycle、AI-2 stdout NDJSON、AI-3 No implicit LLM、AI-8 self-loop prevention、AI-12 token非表示と矛盾しない。release/install処理はSlack credentialを参照しない。
 
 ### 確定判断 (Design Decisions)
 
 - READMEは現在の実装状態を説明する。将来予定は未実装として明記する。
 - 実Slackのtoken値、workspace固有のsecret、private message本文はREADMEへ記載しない。
+- Goのcross compileを使い、成果物は `darwin/arm64`、`linux/arm64`、`linux/amd64` の3対象に限定する。
+- archiveは固定名でreleaseへ添付し、installerは対応するSHA-256 checksumを検証する。
+- install先の既定値は管理者権限を必要としない `$HOME/.local/bin` とし、環境変数で変更可能にする。
+- repositoryは現在privateのため、既定案では認証済みGitHub CLIを使う1コマンドをREADMEの主経路とする。
 
 ### Out-of-scope
 
-- コード変更
 - Slack scope追加
 - `tail`以外の未実装コマンド実装
-- package release / Homebrew / CI追加
+- Homebrew formula / tap
+- Windows、macOS amd64向けbinary
+- macOS code signing / notarization
+- repository visibility変更（明示承認された場合を除く）
 
 ▼ 以下は該当する情報がある場合のみ ▼
 
 ### Implementation Notes
 
-User request: 「readmeも書いて」
+User requests:
+
+- 「readmeも書いて」
+- 「github actionsの設定でもいいので、macos arm, linux arm/x86のbuildをして簡単にインストールできるようにしてreadmeにも書いて。curl ...|shとかで簡単にインストールできるようにしておいてほしい」
+
+### Open Decision
+
+- Repository visibility: 現在はprivate。privateのまま `gh api ... | sh` を主経路にするか、publicへ変更して通常の `curl -fsSL ... | sh` を主経路にするか、実装前にユーザ承認が必要。
+- Initial version: 最初のGitHub Release tagは `v0.1.0` を推奨。別versionを使う場合は実装前に確定する。
 
 ### Dependencies
 <!-- この ticket に着手するために完了が必要な他の ticket。

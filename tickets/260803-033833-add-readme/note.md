@@ -1,6 +1,14 @@
 # Work Notes: 260803-033833-add-readme
 
-## Status: PDH-human-review (Waiting for human review)
+## Status: PDH-ticket-human-review (Waiting for revised AC approval)
+
+## Scope change: release and installation
+
+- 2026-08-03 user requested GitHub Actions builds for macOS arm64, Linux arm64, and Linux amd64, plus a one-command installer and README instructions.
+- This materially expands the original docs-only ticket and invalidates the previous implementation review evidence for the final ticket state.
+- `gh repo view` confirmed `bloom-and-co/slack-watch` is private. Unauthenticated `raw.githubusercontent.com` and release downloads therefore cannot be the primary installer path without changing repository visibility.
+- Proposed default: keep the repository private, use an authenticated `gh api ... | sh` entrypoint, build checksummed release archives, and publish initial `v0.1.0` after approval.
+- Revised AC requires explicit user approval before implementation.
 
 ## PDH-ticket-review. Ticket contract check
 <!-- 実装前に ticket の契約を確認する。
@@ -26,7 +34,7 @@
 - Commits:
   - `33541dc` docs(ticket): define README scope
   - `8c7aed6` docs(ticket): add README work note
-  - pending: README implementation commit
+  - `64f7b7e` [260803-033833-add-readme] docs: add project README
 
 ## PDH-review. 品質検証結果
 <!-- PDH-review-1 / PDH-review-2 のように attempt ごとに記録する。
