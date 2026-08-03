@@ -123,6 +123,23 @@ run_installer() {
     sh "$ROOT_DIR/install.sh" >"$case_dir/stdout" 2>"$case_dir/stderr"
 }
 
+run_installer_with_default_directory() {
+  local case_dir="$1"
+  shift
+  mkdir -p "$case_dir/home"
+  : >"$case_dir/gh.log"
+  : >"$case_dir/mv.log"
+  env \
+    PATH="$case_dir/bin:$PATH" \
+    HOME="$case_dir/home" \
+    FAKE_GH_LOG="$case_dir/gh.log" \
+    FAKE_MV_LOG="$case_dir/mv.log" \
+    FAKE_RELEASE_DIR="$case_dir/release" \
+    FAKE_RELEASE_VERSION="v9.9.9" \
+    "$@" \
+    sh "$ROOT_DIR/install.sh" >"$case_dir/stdout" 2>"$case_dir/stderr"
+}
+
 test_supported_platforms_and_atomic_install() {
   local case_name os machine platform case_dir source_path target_path
   while read -r case_name os machine platform; do
@@ -147,6 +164,21 @@ darwin-arm64 Darwin arm64 darwin_arm64
 linux-arm64 Linux aarch64 linux_arm64
 linux-amd64 Linux x86_64 linux_amd64
 CASES
+  PASS_COUNT=$((PASS_COUNT + 1))
+}
+
+test_default_install_directory() {
+  local case_dir="$TEST_ROOT/default-directory"
+  mkdir -p "$case_dir/release"
+  make_fake_commands "$case_dir/bin"
+  make_release_fixture "$case_dir/release" "darwin_arm64"
+
+  run_installer_with_default_directory "$case_dir" \
+    FAKE_UNAME_S=Darwin \
+    FAKE_UNAME_M=arm64
+
+  [ -x "$case_dir/home/.local/bin/slack-watch" ] ||
+    fail "binary was not installed to HOME/.local/bin by default"
   PASS_COUNT=$((PASS_COUNT + 1))
 }
 
@@ -217,6 +249,7 @@ test_download_failure_is_explicit() {
 }
 
 test_supported_platforms_and_atomic_install
+test_default_install_directory
 test_version_override
 test_unsupported_platform
 test_checksum_mismatch_preserves_existing_binary
