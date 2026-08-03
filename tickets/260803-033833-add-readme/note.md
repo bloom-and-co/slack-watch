@@ -37,6 +37,38 @@
   - `8c7aed6` docs(ticket): add README work note
   - `64f7b7e` [260803-033833-add-readme] docs: add project README
 
+### Release distribution implementation (expanded approved scope)
+
+- TDD RED was observed before implementation:
+  - installer test exited 127 because `install.sh` did not exist.
+  - release build test exited 1 because `scripts/build-release.sh` did not exist.
+- Added a POSIX installer for the private repository. It maps Darwin/arm64, Linux/arm64 or aarch64, and Linux/amd64 or x86_64 to fixed release asset names, downloads with authenticated `gh`, verifies SHA-256, and renames a same-directory staging file into place.
+- Added a release builder for `darwin/arm64`, `linux/arm64`, and `linux/amd64`. Archives contain one executable named `slack-watch`; `checksums.txt` contains three entries.
+- Added permanent installer tests for all supported platform mappings, successful install, version override, unsupported platform, checksum mismatch, download failure, and same-directory final rename.
+- Added permanent release tests for the three archives, executable mode, real Mach-O/ELF target formats, and checksum verification. Both suites run from `scripts/test-all.sh`.
+- Added PR/`main` CI and `v*` release workflows. `actions/checkout` is pinned to `3d3c42e5aac5ba805825da76410c181273ba90b1` (v7.0.1) and `actions/setup-go` to `b7ad1dad31e06c5925ef5d2fc7ad053ef454303e` (v7.0.0). CI has `contents: read`; only the release job has `contents: write`.
+- GitHub workflow decisions were checked against:
+  - https://docs.github.com/en/actions/reference/workflows-and-actions/workflow-syntax#permissions
+  - https://cli.github.com/manual/gh_release_create
+- Updated README with private authenticated install, default/custom destination, version selection, source build, release procedure, supported targets, and generic Slack channel examples. Updated `technical-reference.md` with the current distribution architecture; the earlier README-only technical-reference note is superseded by this expanded implementation.
+- Final implementation commits:
+  - `e1408e9` feat(distribution): add checksummed release installation
+  - `d590f4f` ci(actions): test build and publish releases
+  - `6ac18a6` test(distribution): run installer and release checks
+  - `eae2bc6` docs(distribution): document private release installation
+  - `bd051d5` test(ticket): verify distribution contract
+- Final verification output:
+  - `sh -n` / `bash -n`: pass, no output.
+  - installer tests: `5 passed`.
+  - release build tests: `3 archives passed`; all three archive checksums reported `OK`.
+  - direct cross-build: Darwin arm64 Mach-O, Linux arm64 ELF aarch64, Linux amd64 ELF x86-64.
+  - `scripts/test-all.sh`: `Passed: 5 / 5` (fast-checks, installer, release build, Go test, Go build).
+  - uncached `go test -count=1 -timeout=60s ./...`: six package paths passed; package times ranged from 0.346s to 1.487s.
+  - ticket-local distribution contract: `12 passed`.
+  - locally cross-built Darwin arm64 binary started, printed CLI usage to stdout, emitted no stderr, and exited 0.
+- Read-only GitHub verification: repository visibility is `PRIVATE`; release `v0.1.0` is not present. Per the execution boundary, no push, tag, release, or visibility change was performed.
+- Structural duplicate scan skipped: `similarity-generic` is unavailable, and the documented supported language map does not include shell.
+
 ## PDH-review. 品質検証結果
 <!-- PDH-review-1 / PDH-review-2 のように attempt ごとに記録する。
      独立 reviewer（1 人以上。構成と model は CLAUDE.md「チーム構成・モデル設定」）の
@@ -90,6 +122,9 @@ PDH-verify 完了検証時にチェックする。
 
 - `go test ./...` hung with no package output after `scripts/test-all.sh` completed fast-checks.
 - `go test -run '^$' -count=0 ./internal/app` also hung and was interrupted, while `go list ./...` completed. This appears unrelated to the README change but blocks full automated test confirmation.
+- The previous Go "hang" did not reproduce after the release builder completed its first cold cross-compiles. The first uncached build advanced slowly through all three targets and completed; subsequent `scripts/test-all.sh` runs completed in about 10-15 seconds. An uncached test run with a 60-second Go timeout also passed, so no causal link to this ticket's shell/workflow/docs changes was found.
+- GitHub Actions itself has not run because pushing is explicitly out of scope for this implementation run. Workflow YAML parsing, SHA-pin checks, permission checks, and local command equivalents passed.
+- AC 10 remains externally unverified: `v0.1.0` does not exist, and this run was explicitly prohibited from creating or pushing the tag/release. The locally built macOS arm64 binary starts successfully, but that is not evidence from an actual GitHub Release asset.
 
 ## Open Questions
 <!-- 実装中の可逆な迷いと採用した default 値を検出時点で append する
