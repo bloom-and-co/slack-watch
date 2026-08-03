@@ -111,6 +111,9 @@
 - Environment discovery: iCloud had evicted the repo and workspace Go SDK as dataless files, causing unkillable kernel I/O waits. The repo was hydrated, copied to `/tmp` without `.env`, and the Go SDK was freshly extracted there before the green verification. This was an environment failure, not an application test failure.
 - Pre-rewrite independent audit: `NOT-PUBLIC-SAFE` because normal refs and GitHub's closed PR ref reach workspace-specific values and personal commit/tag email metadata. No live token, tracked `.env`, or private key was found.
 - Migration decision: preserve the existing GitHub repository under a private archive name, create a clean public `bloom-and-co/slack-watch`, and publish only sanitized history so the old GitHub-managed PR ref is never exposed.
+- Local rewrite completed with `git-filter-repo`: 48 original reachable commits were rewritten and repacked; no original commit SHA overlaps the rewritten reachable set.
+- Full rewritten-history scan found zero matches for the blocked workspace-specific categories and the former personal email. All reachable author/committer metadata and the annotated tagger metadata use the GitHub no-reply address.
+- `git fsck --full --no-reflogs --unreachable` reported no unreachable object after rewrite. No `refs/original` or remote-tracking ref survived the rewrite.
 
 ## PDH-review. 品質検証結果
 <!-- PDH-review-1 / PDH-review-2 のように attempt ごとに記録する。
