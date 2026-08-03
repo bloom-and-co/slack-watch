@@ -112,8 +112,8 @@ This attempt predates the approved release/install scope expansion and is not ev
 | 1 | Bootstrap failure | Major | READMEの `gh api ... \| sh` はAPI/network失敗をpipelineで隠し、error bodyをshellへ渡し得る | Fixed | `706cb78`でfetch-then-executeへ変更し、失敗/partial body非実行checkを追加。 |
 | 2 | End-to-end path | Critical | default install後のREADME実行例が `./slack-watch` のため、repo rootにbinaryがない利用者はdoctor/tailを実行できない | Fixed | `706cb78`でrelease利用例をPATH上の `slack-watch` に統一。 |
 | 3 | Reproducibility | Major | version指定時もmutableなdefault branchのinstallerを実行する | Fixed | `706cb78`でinstaller sourceとrelease assetを同じ明示tagへ固定。 |
-| 4 | Release evidence | Major | `v0.1.0`が未作成でREADMEのrelease-backed installを実動確認できない | Adopted/pending | 修正review後にtagをpushし、actual release asset installで解消する。 |
-| 5 | Evidence freshness | Major | docs-only時点のreview/technical-reference記録がexpanded scopeと矛盾する | Adopted | 最新SHAでreview/verify証拠を更新する。 |
+| 4 | Release evidence | Major | `v0.1.0`が未作成でREADMEのrelease-backed installを実動確認できない | Fixed | GitHub Actions run `30785750200`がreleaseを公開。実assetからmacOS arm64へinstallし起動確認済み。 |
+| 5 | Evidence freshness | Major | docs-only時点のreview/technical-reference記録がexpanded scopeと矛盾する | Fixed | expanded scopeのreview、technical reference、release evidenceを最新化。旧記録はsupersededと明記。 |
 
 - Cross-model review: implementation workerとは別モデルのCode ReviewerとWhy end-to-end reviewerを使用。
 - Director direct read: checksum/archive validation、same-directory staging、workflow permission、tag triggerを確認。上記以外のCritical/Majorはなし。
@@ -123,6 +123,16 @@ This attempt predates the approved release/install scope expansion and is not ev
 - Code Reviewer: bootstrap failure finding is resolved; no directly introduced Critical/Major regression.
 - Why end-to-end reviewer: installed command path and immutable installer-ref findings are resolved; no directly introduced Critical/Major regression.
 - Review scope was limited to the original findings, reproduction conditions, and `706cb78` fix diff as required.
+
+### GitHub Actions and release evidence
+
+- First release run `30785479719` failed only because the release test assumed macOS `file(1)` word order; no release was published.
+- `f4048b6` changed the test to verify format and architecture as independent facts. Local full suite: `Passed: 5 / 5`.
+- Release run `30785750200` at source SHA `f4048b6` passed: test job `1m40s`; build-and-release job `19s`; all steps green.
+- Published private release: `https://github.com/bloom-and-co/slack-watch/releases/tag/v0.1.0` with `checksums.txt` and three archives for darwin/arm64, linux/arm64, linux/amd64.
+- Actual release install on macOS arm64 used the README-equivalent authenticated, tag-pinned bootstrap with a ticket-local install directory. Installer output: `installed slack-watch v0.1.0 to .../actual-release-bin/slack-watch`.
+- Installed binary inspection: `Mach-O 64-bit executable arm64`. Running it with no arguments printed the CLI usage and exited `0`.
+- The Codex environment exported unsupported `C.UTF-8` locale variables, so macOS `perl`/`tar` emitted locale fallback warnings during the successful install. This did not affect checksum verification, extraction, installation, or startup.
 
 ## PDH-verify. プロセスチェックリスト
 PDH-verify 完了検証時にチェックする。
@@ -144,7 +154,8 @@ PDH-verify 完了検証時にチェックする。
 <!-- この ticket の差分に因果がある追記・上書きの内容、または「該当なし」＋理由を 1 行以上必ず書く。
      他 ticket 由来の記述を消したくなったら、消さずにここへ削除候補として記録する。 -->
 
-- README 追加のみ。`technical-reference.md` は実装構造の現在形と整合しており、更新不要。
+- Superseded docs-only decision: README追加だけの時点では更新不要だった。
+- Expanded scopeでは`technical-reference.md`を更新し、installer、release builder、CI/release workflows、supported assets、authenticated tag-pinned bootstrap、checksum/atomic replace contractを現在形として記録した。
 
 ## PDH-human-review. 人間レビュー
 <!-- agent は PDH-verify まで自動で進め、この stage で人間レビューを依頼する。
@@ -161,8 +172,7 @@ PDH-verify 完了検証時にチェックする。
 - `go test ./...` hung with no package output after `scripts/test-all.sh` completed fast-checks.
 - `go test -run '^$' -count=0 ./internal/app` also hung and was interrupted, while `go list ./...` completed. This appears unrelated to the README change but blocks full automated test confirmation.
 - The previous Go "hang" did not reproduce after the release builder completed its first cold cross-compiles. The first uncached build advanced slowly through all three targets and completed; subsequent `scripts/test-all.sh` runs completed in about 10-15 seconds. An uncached test run with a 60-second Go timeout also passed, so no causal link to this ticket's shell/workflow/docs changes was found.
-- GitHub Actions itself has not run because pushing is explicitly out of scope for this implementation run. Workflow YAML parsing, SHA-pin checks, permission checks, and local command equivalents passed.
-- AC 10 remains externally unverified: `v0.1.0` does not exist, and this run was explicitly prohibited from creating or pushing the tag/release. The locally built macOS arm64 binary starts successfully, but that is not evidence from an actual GitHub Release asset.
+- Superseded: before tag publication, GitHub Actions and AC 10 were externally unverified. Release run `30785750200` and the actual macOS arm64 release install now provide that evidence.
 - GitHub Actions run `30785479719`, job `91598106060`, exposed a platform-dependent `file(1)` output order: Ubuntu reports the Darwin binary as `Mach-O 64-bit` and `arm64` in a different order from macOS. Binary format and architecture remain independent required facts.
 
 ## Open Questions
