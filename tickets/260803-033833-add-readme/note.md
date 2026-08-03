@@ -79,6 +79,13 @@
 - Implementation commit: `706cb78` `[260803-033833-add-readme] fix(distribution): guard and pin installer bootstrap`.
 - Verification: ticket-local distribution contract `16 passed`; `scripts/test-all.sh` `Passed: 5 / 5`, including installer `6 passed`, three release archives with all checksums `OK`, Go test, and Go build.
 
+### GitHub Actions release test regression
+
+- GitHub Actions release run `30785479719`, job `91598106060`, built all three release assets, verified all three checksums, and passed Go test/build. Only `scripts/tests/test-release-build.sh` failed because Ubuntu `file(1)` reports the Darwin binary facts in a different order than the test's macOS-derived ordered regex.
+- TDD RED: an Ubuntu-order `Mach-O 64-bit arm64 executable` fixture failed the previous `Mach-O 64-bit executable arm64` assertion with exit status 1.
+- The release test now requires binary format and architecture as independent facts: `Mach-O 64-bit` plus `arm64`, `ELF 64-bit` plus `ARM aarch64`, and `ELF 64-bit` plus `x86-64`. Executable mode, archive contents, and checksums remain separately required.
+- Verification: affected release-build test `3 archives passed` with all three checksums `OK`; `scripts/test-all.sh` `Passed: 5 / 5` (fast-checks, installer, release build, Go test, Go build).
+
 ## PDH-review. 品質検証結果
 <!-- PDH-review-1 / PDH-review-2 のように attempt ごとに記録する。
      独立 reviewer（1 人以上。構成と model は CLAUDE.md「チーム構成・モデル設定」）の
@@ -156,6 +163,7 @@ PDH-verify 完了検証時にチェックする。
 - The previous Go "hang" did not reproduce after the release builder completed its first cold cross-compiles. The first uncached build advanced slowly through all three targets and completed; subsequent `scripts/test-all.sh` runs completed in about 10-15 seconds. An uncached test run with a 60-second Go timeout also passed, so no causal link to this ticket's shell/workflow/docs changes was found.
 - GitHub Actions itself has not run because pushing is explicitly out of scope for this implementation run. Workflow YAML parsing, SHA-pin checks, permission checks, and local command equivalents passed.
 - AC 10 remains externally unverified: `v0.1.0` does not exist, and this run was explicitly prohibited from creating or pushing the tag/release. The locally built macOS arm64 binary starts successfully, but that is not evidence from an actual GitHub Release asset.
+- GitHub Actions run `30785479719`, job `91598106060`, exposed a platform-dependent `file(1)` output order: Ubuntu reports the Darwin binary as `Mach-O 64-bit` and `arm64` in a different order from macOS. Binary format and architecture remain independent required facts.
 
 ## Open Questions
 <!-- 実装中の可逆な迷いと採用した default 値を検出時点で append する

@@ -23,6 +23,35 @@ assert_file_contains() {
   fi
 }
 
+assert_binary_format() {
+  local file_path="$1"
+  local platform="$2"
+
+  case "$platform" in
+    darwin_arm64)
+      assert_file_contains "$file_path" 'Mach-O 64-bit'
+      assert_file_contains "$file_path" 'arm64'
+      ;;
+    linux_arm64)
+      assert_file_contains "$file_path" 'ELF 64-bit'
+      assert_file_contains "$file_path" 'ARM aarch64'
+      ;;
+    linux_amd64)
+      assert_file_contains "$file_path" 'ELF 64-bit'
+      assert_file_contains "$file_path" 'x86-64'
+      ;;
+    *)
+      echo "release build test failed: unsupported test platform $platform" >&2
+      exit 1
+      ;;
+  esac
+}
+
+ubuntu_darwin_file_output="$TEST_ROOT/ubuntu-darwin-file.txt"
+printf '%s\n' 'slack-watch: Mach-O 64-bit arm64 executable, flags:<NOUNDEFS|DYLDLINK|TWOLEVEL|PIE>' \
+  >"$ubuntu_darwin_file_output"
+assert_binary_format "$ubuntu_darwin_file_output" darwin_arm64
+
 OUTPUT_DIR="$TEST_ROOT/dist"
 "$ROOT_DIR/scripts/build-release.sh" v0.1.0 "$OUTPUT_DIR"
 
@@ -42,7 +71,7 @@ actual_files="$(find "$OUTPUT_DIR" -maxdepth 1 -type f -exec basename {} \; | so
   checksum_check
 )
 
-while read -r platform file_pattern; do
+while read -r platform; do
   archive="$OUTPUT_DIR/slack-watch_$platform.tar.gz"
   listing="$(tar -tzf "$archive")"
   [ "$listing" = slack-watch ] || {
@@ -57,11 +86,11 @@ while read -r platform file_pattern; do
     exit 1
   }
   file "$extract_dir/slack-watch" >"$extract_dir/file.txt"
-  assert_file_contains "$extract_dir/file.txt" "$file_pattern"
+  assert_binary_format "$extract_dir/file.txt" "$platform"
 done <<'TARGETS'
-darwin_arm64 Mach-O 64-bit executable arm64
-linux_arm64 ELF 64-bit.*ARM aarch64
-linux_amd64 ELF 64-bit.*x86-64
+darwin_arm64
+linux_arm64
+linux_amd64
 TARGETS
 
 echo "release build tests: 3 archives passed"
