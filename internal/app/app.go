@@ -53,6 +53,7 @@ var slackChannelIDPattern = regexp.MustCompile(`^[A-Z][A-Z0-9]{2,}$`)
 type Config struct {
 	Args          []string
 	Env           Env
+	Stdin         io.Reader
 	Stdout        io.Writer
 	Stderr        io.Writer
 	Client        SlackClient
@@ -85,13 +86,13 @@ func Run(ctx context.Context, cfg Config) int {
 		printHelp(stdout)
 		return ExitOK
 	}
-	if len(args) > 1 && (args[0] == "doctor" || args[0] == "tail" || args[0] == "thread" || args[0] == "update") && isHelpArg(args[1]) {
+	if commandHelpRequested(args) {
 		printHelp(stdout)
 		return ExitOK
 	}
 
 	switch args[0] {
-	case "doctor", "tail", "thread", "update":
+	case "doctor", "tail", "thread", "update", "post", "reply", "reaction":
 	default:
 		fmt.Fprintf(stderr, "unknown command: %s\n", args[0])
 		printHelp(stderr)
@@ -119,6 +120,9 @@ func Run(ctx context.Context, cfg Config) int {
 	if cfg.LoadSettings != nil {
 		loaded, err := cfg.LoadSettings()
 		if err != nil {
+			if isWriteCommand(args[0]) {
+				return writeFailure(stderr, ExitConfig, "config_error", "Configuration could not be loaded", false, "")
+			}
 			fmt.Fprintf(stderr, "configuration failed: %v\n", err)
 			return ExitConfig
 		}
@@ -138,8 +142,23 @@ func Run(ctx context.Context, cfg Config) int {
 		return runTail(ctx, cfg, client, env, stdout, stderr, args[1:], defaults)
 	case "thread":
 		return runThread(ctx, client, env, stdout, stderr, args[1:])
+	case "post", "reply":
+		return runMessageWrite(ctx, cfg, client, env, stdout, stderr, args[0], args[1:])
+	case "reaction":
+		return runReaction(ctx, client, env, stdout, stderr, args[1:])
 	}
 	return ExitInternal
+}
+
+func isWriteCommand(command string) bool {
+	return command == "post" || command == "reply" || command == "reaction"
+}
+
+func commandHelpRequested(args []string) bool {
+	if len(args) > 1 && isHelpArg(args[1]) {
+		return true
+	}
+	return len(args) > 2 && args[0] == "reaction" && isHelpArg(args[2])
 }
 
 func isHelpArg(arg string) bool {
@@ -521,8 +540,13 @@ SYNOPSIS
   slack-watch tail [--no-state] [--include-self] [--channel ID_OR_NAME]
                    [--once | --max-events N] [--profile NAME]
   slack-watch thread --channel ID_OR_NAME --thread-ts TS
+  slack-watch post --channel ID_OR_NAME (--text TEXT | --text-file PATH|-)
+                   [--image PATH]
+  slack-watch reply --channel ID_OR_NAME --thread-ts TS
+                    (--text TEXT | --text-file PATH|-) [--image PATH]
+  slack-watch reaction {add|remove} --channel ID_OR_NAME --ts TS --name REACTION
   slack-watch {-h|--help|help}
-  slack-watch {doctor|tail|thread|update} {-h|--help|help}
+  slack-watch {doctor|tail|thread|post|reply|reaction|update} {-h|--help|help}
 
   Running with no arguments also prints this reference. Every help form exits
   0 without reading local configuration or calling Slack.
@@ -542,6 +566,18 @@ COMMANDS
     Fetch the currently available messages in one Slack thread with
     conversations.replies and write them chronologically as NDJSON. Requires
     SLACK_BOT_TOKEN but not SLACK_APP_TOKEN.
+
+  post
+    Post one Bot-authored message to a preflighted channel. Text is required;
+    one local PNG, JPEG, or GIF image may be included.
+
+  reply
+    Post one Bot-authored reply to a thread root timestamp. Text is required;
+    one local PNG, JPEG, or GIF image may be included.
+
+  reaction add | reaction remove
+    Add or remove this Bot's own named emoji reaction on one message. Removal
+    never attempts to remove another user's reaction.
 
   update
     Install the latest stable slack-watch release over the currently running
@@ -581,6 +617,29 @@ THREAD OPTIONS
   --thread-ts TS
     Required timestamp string of the thread's root message.
 
+WRITE OPTIONS
+  --channel ID_OR_NAME
+    Required channel. ID-like values are checked as IDs first; failed IDs and
+    names fall back to conversations.list, followed by an access check.
+
+  --text TEXT | --text-file PATH|-
+    post and reply require exactly one text source. --text-file - reads stdin;
+    stdin is never read implicitly. Text must be nonempty UTF-8 with at most
+    40000 characters.
+
+  --thread-ts TS
+    Required by reply and forbidden on post. Always pass the root message's
+    timestamp, not a reply timestamp.
+
+  --image PATH
+    Optional for post and reply. PATH must be an unchanged regular PNG, JPEG,
+    or GIF file; symlinks, directories, missing files, empty files, and content
+    whose detected type is unsupported fail before any Slack API call.
+
+  reaction {add|remove} --ts TS --name REACTION
+    TS identifies the target message. REACTION is Slack's emoji name without
+    surrounding colons, for example eyes or white_check_mark.
+
 UPDATE BEHAVIOR
   update downloads https://slack-watch.aboutme.style with curl using HTTPS-only
   protocol and TLS 1.2 or later. It writes the complete bootstrap to a mode-0600
@@ -608,6 +667,8 @@ SLACK APP REQUIREMENTS
     private channels.
   - Bot scopes: channels:history and channels:read for public channels;
     groups:history and groups:read for private channels.
+  - Write scopes: chat:write for post/reply, reactions:write for reactions,
+    and files:write when --image is used.
   - The bot must be a member of every channel it needs to observe. Private
     channels require an explicit invitation.
 
@@ -675,6 +736,10 @@ CHANNEL PREFLIGHT
   types public_channel,private_channel, then conversations.history verifies the
   resolved ID. Failure exits 77 before waiting on Socket Mode.
 
+  post, reply, and reaction use the same preflight and make no write/upload/
+  reaction call when configuration, arguments, local image validation, or
+  channel access fails. The Bot must be a channel member.
+
   --channel verifies visibility only. Socket Mode still emits every supported
   message event visible to the bot; downstream tools must filter channel_id if
   they need a single-channel stream.
@@ -682,6 +747,18 @@ CHANNEL PREFLIGHT
 OUTPUT CONTRACT
   tail writes exactly one compact JSON object per stdout line using schema
   slack-watch.event.v1. Diagnostics and errors go to stderr, never stdout.
+
+  post, reply, and reaction write exactly one compact success JSON object to
+  stdout. post returns ok, operation, channel_id, and ts. reply also returns
+  thread_ts. Image writes also return file_id. Reactions return ok, operation,
+  channel_id, ts, and name. No input text or image content is echoed.
+
+  Write failures leave stdout empty, write one JSON object to stderr, and exit
+  nonzero: {"ok":false,"error":{"code":"...","message":"...","partial":false}}.
+  If private image creation succeeded but message posting failed, partial is
+  true and file_id identifies the remaining Slack file. Tokens, input text,
+  image content, and local image paths are never included in result or error
+  JSON. --help remains human-readable text on stdout.
 
   Important fields:
     schema       Always slack-watch.event.v1.
@@ -738,7 +815,7 @@ EXIT CODES
   2   command or flag usage error
   70  internal, update, lock/profile, Socket Mode, or stdout write error
   73  another tail process already holds the profile lock
-  77  Slack authentication, permission, or channel-access error
+  77  Slack authentication, permission, channel-access, or write API error
   78  missing or unsafe configuration
 
 EXAMPLES
@@ -761,6 +838,18 @@ EXAMPLES
   Fetch the current contents of one thread:
     slack-watch thread --channel example-channel --thread-ts 1700000000.000001
 
+  Post text, then reply from stdin with an image:
+    slack-watch post --channel example-channel --text "Build finished"
+    echo "Screenshot attached" | slack-watch reply \
+      --channel example-channel --thread-ts 1700000000.000001 \
+      --text-file - --image ./screenshot.png
+
+  Add and remove this Bot's reaction:
+    slack-watch reaction add --channel example-channel \
+      --ts 1700000000.000001 --name eyes
+    slack-watch reaction remove --channel example-channel \
+      --ts 1700000000.000001 --name eyes
+
   Verify channel visibility before streaming:
     slack-watch tail --no-state --channel example-channel
 
@@ -771,8 +860,8 @@ EXAMPLES
     slack-watch tail
 
 NOT IMPLEMENTED
-  - slack-watch post/reply/reaction commands.
-  - Message editing/deletion commands, file downloads, or image handling.
+  - Message editing/deletion commands or arbitrary file upload.
+  - File body downloads (metadata is available on message events).
   - OS service installation, daemon mode, GUI, LLM orchestration, or MCP.
 
 PROJECT

@@ -48,6 +48,9 @@ func TestHelpMentionsCommands(t *testing.T) {
 		"NOT IMPLEMENTED",
 		"slack-watch tail",
 		"slack-watch thread",
+		"slack-watch post",
+		"slack-watch reply",
+		"slack-watch reaction",
 		"slack-watch doctor",
 		"slack-watch update",
 		"This command accepts no arguments",
@@ -80,6 +83,9 @@ func TestHelpMentionsCommands(t *testing.T) {
 		"message.groups",
 		"channels:history",
 		"groups:history",
+		"chat:write",
+		"reactions:write",
+		"files:write",
 		"Process environment",
 		"slack-watch/config.yaml",
 		".env",
@@ -97,6 +103,8 @@ func TestHelpMentionsCommands(t *testing.T) {
 		"private download URLs are not emitted",
 		"stdout",
 		"stderr",
+		`"partial":false`,
+		"file_id",
 		"only this Slack App's own messages are excluded by default",
 		"Messages from other bots remain eligible",
 		"message_changed",
@@ -115,7 +123,7 @@ func TestHelpMentionsCommands(t *testing.T) {
 		"0   success",
 		"70  internal, update, lock/profile, Socket Mode, or stdout write error",
 		"78  missing or unsafe configuration",
-		"slack-watch post/reply/reaction",
+		"arbitrary file upload",
 	} {
 		if !strings.Contains(stdout.String(), want) {
 			t.Fatalf("help missing %q:\n%s", want, stdout.String())
@@ -130,6 +138,10 @@ func TestAllHelpEntrypointsReturnIdenticalText(t *testing.T) {
 		{"doctor", "-h"}, {"doctor", "--help"}, {"doctor", "help"},
 		{"tail", "-h"}, {"tail", "--help"}, {"tail", "help"},
 		{"thread", "-h"}, {"thread", "--help"}, {"thread", "help"},
+		{"post", "-h"}, {"post", "--help"}, {"post", "help"},
+		{"reply", "-h"}, {"reply", "--help"}, {"reply", "help"},
+		{"reaction", "-h"}, {"reaction", "--help"}, {"reaction", "help"},
+		{"reaction", "add", "-h"}, {"reaction", "add", "--help"}, {"reaction", "add", "help"},
 		{"update", "-h"}, {"update", "--help"}, {"update", "help"},
 	} {
 		var stdout, stderr bytes.Buffer
@@ -152,6 +164,9 @@ func TestHelpDoesNotLoadSettings(t *testing.T) {
 		{}, {"-h"}, {"--help"}, {"help"},
 		{"doctor", "-h"}, {"doctor", "--help"}, {"doctor", "help"},
 		{"tail", "-h"}, {"tail", "--help"}, {"tail", "help"},
+		{"post", "-h"}, {"post", "--help"}, {"post", "help"},
+		{"reply", "-h"}, {"reply", "--help"}, {"reply", "help"},
+		{"reaction", "remove", "-h"}, {"reaction", "remove", "--help"}, {"reaction", "remove", "help"},
 		{"update", "-h"}, {"update", "--help"}, {"update", "help"},
 	} {
 		t.Run(strings.Join(args, " "), func(t *testing.T) {
