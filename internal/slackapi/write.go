@@ -106,6 +106,9 @@ func (c *Client) UploadImage(ctx context.Context, botToken string, filename stri
 		return "", fmt.Errorf("slack API files.getUploadURLExternal response missing upload_url or file_id")
 	}
 	if err := c.uploadExternal(ctx, target.UploadURL, contentType, size, body); err != nil {
+		if outcomeUncertain(err) {
+			return target.FileID, &OutcomeError{Err: err, FileID: target.FileID}
+		}
 		return "", err
 	}
 

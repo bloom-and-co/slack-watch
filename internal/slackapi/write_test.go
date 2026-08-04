@@ -4,12 +4,19 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
 	"reflect"
 	"testing"
 )
+
+type roundTripFunc func(*http.Request) (*http.Response, error)
+
+func (f roundTripFunc) RoundTrip(request *http.Request) (*http.Response, error) {
+	return f(request)
+}
 
 func TestPostMessageReturnsSlackIdentifiers(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -161,6 +168,40 @@ func TestUploadImagePreservesFileIDWhenCompletionOutcomeIsUncertain(t *testing.T
 	var apiErr *APIError
 	if !errors.As(err, &apiErr) || apiErr.Code != "internal_error" {
 		t.Fatalf("API error = %#v", err)
+	}
+}
+
+func TestUploadImagePreservesFileIDWhenExternalUploadOutcomeIsUncertain(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/files.getUploadURLExternal" {
+			t.Fatalf("unexpected path %s", r.URL.Path)
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"ok": true, "upload_url": "https://upload.invalid/body", "file_id": "F1",
+		})
+	}))
+	defer server.Close()
+
+	serverTransport := server.Client().Transport
+	httpClient := &http.Client{Transport: roundTripFunc(func(request *http.Request) (*http.Response, error) {
+		if request.URL.Host != "upload.invalid" {
+			return serverTransport.RoundTrip(request)
+		}
+		body, err := io.ReadAll(request.Body)
+		if err != nil {
+			return nil, err
+		}
+		if string(body) != "PNG DATA" {
+			t.Fatalf("upload body = %q", body)
+		}
+		return nil, fmt.Errorf("response lost after upload body was sent")
+	})}
+
+	client := New(ClientConfig{BaseURL: server.URL, HTTPClient: httpClient})
+	fileID, err := client.UploadImage(t.Context(), "xoxb-secret", "image.png", "image/png", 8, bytes.NewBufferString("PNG DATA"))
+	var outcomeErr *OutcomeError
+	if fileID != "F1" || !errors.As(err, &outcomeErr) || outcomeErr.FileID != "F1" {
+		t.Fatalf("fileID=%q error=%#v", fileID, err)
 	}
 }
 
