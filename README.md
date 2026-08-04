@@ -1,6 +1,6 @@
 # slack-watch
 
-`slack-watch` は、AI agentがSlackの会話を読み書きするためのmacOS / Linux向けCLIです。`tail` はBotから見えるライブメッセージに加え、停止中の新規トップレベル投稿と直近threadの返信をprofile別stateから補完し、stdoutへ1行JSONのNDJSONとして出力します。Slackへの書き込みcommandは次の実装段階です。
+`slack-watch` は、AI agentがSlackの会話を読み書きするためのmacOS / Linux向けCLIです。`tail` はBotから見えるライブメッセージに加え、停止中の新規トップレベル投稿と直近threadの返信をprofile別stateから補完します。`post`、`reply`、`reaction`は明示呼び出しだけでSlackへ書き込み、結果IDをJSONで返します。
 
 この最初の実装は小さく保っています。常駐daemonではなく、LLMも呼び出さず、Slack token値をstdout、stderr、SQLite、READMEへ書きません。
 
@@ -11,6 +11,9 @@
 - `slack-watch tail`（SQLite stateによる停止中eventのcatch-up）
 - `slack-watch tail --no-state`（ライブ受信のみ）
 - `slack-watch thread --channel ID_OR_NAME --thread-ts TS`
+- `slack-watch post --channel ID_OR_NAME (--text TEXT | --text-file PATH|-) [--image PATH]`
+- `slack-watch reply --channel ID_OR_NAME --thread-ts TS (--text TEXT | --text-file PATH|-) [--image PATH]`
+- `slack-watch reaction add/remove --channel ID_OR_NAME --ts TS --name REACTION`
 - `slack-watch doctor`
 - `slack-watch update`
 - `slack-watch --help`、`doctor --help`、`tail --help`、`thread --help`、`update --help`から同じ自己完結したCLI referenceを表示
@@ -27,10 +30,8 @@
 
 未実装:
 
-- `slack-watch post`
-- `slack-watch reply`
-- `slack-watch reaction add/remove`
-- 画像やファイルのダウンロード
+- 画像やファイル本体のダウンロード
+- message編集・削除、任意file種別のupload
 - OS daemon / service登録
 
 ## threadの進捗確認と制限
@@ -49,18 +50,34 @@ AI agentが非同期作業の進捗を追う場合、Slack threadは親投稿だ
 
 SQLiteへ保存するのはchannel同期位置、message識別子、`reply_count`、`latest_reply`だけです。message本文、添付本体、private file URL、Slack tokenは保存しません。stdout成功後に配信済みstateを進めるため、異常終了の境界では再出力の可能性がありますが、取得可能なeventの欠落を避けます。consumerからのACKはないためend-to-end exactly-onceではありません。
 
-## 次のcommand案（未実装）
+## Slackへ書き込む
 
-次はSlack書き込みcommandを追加します。
+textは `--text` または `--text-file` のちょうど1つを指定します。stdinは `--text-file -` でだけ読みます。
 
-   ```sh
-   slack-watch post --channel C123 --text-file -
-   slack-watch reply --channel C123 --thread-ts 1700000000.000001 --text-file -
-   slack-watch reaction add --channel C123 --ts 1700000000.000001 --name white_check_mark
-   slack-watch reaction remove --channel C123 --ts 1700000000.000001 --name white_check_mark
-   ```
+```sh
+slack-watch post --channel test-masui --text "Build finished"
+printf '%s' "Screenshot attached" | slack-watch reply \
+  --channel C123 --thread-ts 1700000000.000001 \
+  --text-file - --image ./screenshot.png
+slack-watch reaction add --channel C123 --ts 1700000000.000001 --name eyes
+slack-watch reaction remove --channel C123 --ts 1700000000.000001 --name eyes
+```
 
-agentから長い本文を安全に渡せるようstdin (`--text-file -`) を主経路にし、成功時は`channel_id`、`ts`、`thread_ts`などをJSONで返す案です。実装時には`chat:write`や`reactions:write`などの追加scopeを使います。
+`--image` は実contentがPNG、JPEG、GIFの通常fileを1件だけ受け付けます。symlink、directory、空file、対応外contentはSlack APIを呼ぶ前に拒否します。書き込み前には `tail` と同じchannel ID/名前解決と参加確認を行います。
+
+成功時はstdoutへJSONを1件出力します。
+
+```json
+{"ok":true,"operation":"reply","channel_id":"C123","thread_ts":"1700000000.000001","ts":"1700000001.000002","file_id":"F123"}
+```
+
+失敗時はstdoutを空にし、stderrへJSONを1件出力して非0終了します。画像file作成後にmessage投稿が失敗した場合は `partial:true` と残存する `file_id` を返します。token、入力text、画像内容、local pathは成功・失敗JSONに含めません。
+
+```json
+{"ok":false,"error":{"code":"missing_scope","message":"Slack rejected or could not complete the write operation","partial":false}}
+```
+
+自分のBotが書いたmessageはself loop防止のため、既定の `tail` では出力されません。再取得する場合は `thread`、または `tail --include-self` を使います。
 
 ## 対応環境
 
@@ -167,6 +184,9 @@ OAuth & Permissionsの「Bot Token Scopes」:
 | --- | --- | --- |
 | public channel | `channels:history`, `channels:read` | `conversations.history` で可視性を確認し、`conversations.list` で名前解決する |
 | private channel | `groups:history`, `groups:read` | `conversations.history` で可視性を確認し、`conversations.list` で名前解決する |
+| message投稿・reply | `chat:write` | Botとして `chat.postMessage` を実行する |
+| reaction追加・削除 | `reactions:write` | このBotのreactionを追加・削除する |
+| 画像付き投稿 | `files:write` | External Upload APIでSlack image fileを作成する |
 
 scopeまたはevent subscriptionを変更したら、Slack Appをworkspaceへinstallまたは再installし、Bot tokenを `SLACK_BOT_TOKEN` に設定します。
 
@@ -413,32 +433,4 @@ message edit、message delete、join、leaveなど、通常messageではないsu
 | ---: | --- |
 | `0` | success |
 | `2` | CLI usage error |
-| `70` | internal、update、Socket Mode、stdout write error |
-| `73` | 同じprofileの `tail` が既に起動中 |
-| `77` | Slack authentication、permission、channel access error |
-| `78` | 設定不足、または安全でない設定file |
-
-## Release
-
-`v*` tagをpushすると `.github/workflows/release.yml` が全testを実行し、3 platformのarchiveと `checksums.txt` をGitHub Releaseへ公開します。初回releaseは `v0.1.0` です。
-
-```sh
-git tag v0.1.0
-git push origin v0.1.0
-```
-
-releaseを作らずに同じassetをローカル生成する:
-
-```sh
-scripts/build-release.sh v0.1.0 dist
-```
-
-CIはpull requestと `main` pushで全testと3 platformのcross-buildを実行します。workflowの `GITHUB_TOKEN` は、CIでは `contents: read`、releaseを作るjobだけ `contents: write` に制限しています。GitHubのpermission仕様は[Workflow syntax](https://docs.github.com/en/actions/reference/workflows-and-actions/workflow-syntax#permissions)、release commandは[`gh release create`](https://cli.github.com/manual/gh_release_create)を参照してください。
-
-## 開発メモ
-
-- このrepoはPDHに従います。Product intentは `product-brief.md`、実装ticketは `tickets/` にあります。
-- 現在の実装構造は `technical-reference.md` にあります。
-- `tail` のSlack接続は `tail` processの寿命に従います。background daemonはありません。
-- stdoutは機械可読なNDJSON専用です。
-- Slack timestampは文字列です。浮動小数点に変換しないでください。
+| `70` | internal、update、Socket Mode、stdout w
