@@ -136,6 +136,48 @@ func TestUploadImageUsesExternalFlowWithoutLeakingTokenToUploadURL(t *testing.T)
 	}
 }
 
+func TestUploadImagePreservesFileIDWhenCompletionOutcomeIsUncertain(t *testing.T) {
+	var server *httptest.Server
+	server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/files.getUploadURLExternal":
+			_ = json.NewEncoder(w).Encode(map[string]any{"ok": true, "upload_url": server.URL + "/upload", "file_id": "F1"})
+		case "/upload":
+			_, _ = io.WriteString(w, "OK")
+		case "/files.completeUploadExternal":
+			_ = json.NewEncoder(w).Encode(map[string]any{"ok": false, "error": "internal_error"})
+		default:
+			t.Fatalf("unexpected path %s", r.URL.Path)
+		}
+	}))
+	defer server.Close()
+
+	client := New(ClientConfig{BaseURL: server.URL, HTTPClient: server.Client()})
+	fileID, err := client.UploadImage(t.Context(), "xoxb-secret", "image.png", "image/png", 8, bytes.NewBufferString("PNG DATA"))
+	var outcomeErr *OutcomeError
+	if fileID != "F1" || !errors.As(err, &outcomeErr) || outcomeErr.FileID != "F1" {
+		t.Fatalf("fileID=%q error=%#v", fileID, err)
+	}
+	var apiErr *APIError
+	if !errors.As(err, &apiErr) || apiErr.Code != "internal_error" {
+		t.Fatalf("API error = %#v", err)
+	}
+}
+
+func TestPostMessageMarksInternalErrorOutcomeUncertain(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_ = json.NewEncoder(w).Encode(map[string]any{"ok": false, "error": "fatal_error"})
+	}))
+	defer server.Close()
+
+	client := New(ClientConfig{BaseURL: server.URL, HTTPClient: server.Client()})
+	_, err := client.PostMessage(t.Context(), "xoxb-secret", MessageRequest{ChannelID: "C1", Text: "text"})
+	var outcomeErr *OutcomeError
+	if !errors.As(err, &outcomeErr) {
+		t.Fatalf("error = %#v, want OutcomeError", err)
+	}
+}
+
 func TestReactionMethodsCallOnlyCurrentBotsReactionEndpoints(t *testing.T) {
 	var paths []string
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

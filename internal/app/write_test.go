@@ -5,6 +5,9 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"image"
+	"image/color"
+	"image/png"
 	"io"
 	"os"
 	"path/filepath"
@@ -56,8 +59,8 @@ func TestReplyReadsExplicitStdinAndReturnsRootTimestamp(t *testing.T) {
 
 func TestImageReplyUploadsOneValidatedImageAndReturnsFileID(t *testing.T) {
 	imagePath := filepath.Join(t.TempDir(), "image.png")
-	png := []byte("\x89PNG\r\n\x1a\nimage-data")
-	if err := os.WriteFile(imagePath, png, 0o600); err != nil {
+	pngData := validPNG(t, 1)
+	if err := os.WriteFile(imagePath, pngData, 0o600); err != nil {
 		t.Fatal(err)
 	}
 	client := newFakeWriteClient()
@@ -75,7 +78,7 @@ func TestImageReplyUploadsOneValidatedImageAndReturnsFileID(t *testing.T) {
 		"ok": true, "operation": "reply", "channel_id": "C123",
 		"thread_ts": "1700000000.000001", "ts": "1700000001.000002", "file_id": "F1",
 	})
-	if client.uploadFilename != "image.png" || client.uploadContentType != "image/png" || !bytes.Equal(client.uploadBody, png) {
+	if client.uploadFilename != "image.png" || client.uploadContentType != "image/png" || !bytes.Equal(client.uploadBody, pngData) {
 		t.Fatalf("upload filename=%q contentType=%q body=%q", client.uploadFilename, client.uploadContentType, client.uploadBody)
 	}
 	if len(client.postRequests) != 1 || client.postRequests[0].ImageFileID != "F1" {
@@ -128,6 +131,25 @@ func TestWriteUsageErrorsAreJSONAndMakeNoSlackCalls(t *testing.T) {
 	}
 }
 
+func TestMalformedTimestampsFailBeforeSlackCalls(t *testing.T) {
+	for _, args := range [][]string{
+		{"reply", "--channel", "C123", "--thread-ts", "not-a-timestamp", "--text", "reply"},
+		{"reaction", "add", "--channel", "C123", "--ts", "1700000000", "--name", "eyes"},
+	} {
+		t.Run(strings.Join(args, " "), func(t *testing.T) {
+			client := newFakeWriteClient()
+			stdout, stderr, code := runWrite(t, client, args, nil)
+			if code != ExitUsage || stdout != "" {
+				t.Fatalf("exit=%d stdout=%q stderr=%q", code, stdout, stderr)
+			}
+			assertErrorJSON(t, stderr, "invalid_timestamp", false)
+			if client.totalSlackCalls() != 0 {
+				t.Fatalf("Slack calls = %d", client.totalSlackCalls())
+			}
+		})
+	}
+}
+
 func TestWriteConfigAndPreflightErrorsMakeNoWriteCalls(t *testing.T) {
 	t.Run("missing token", func(t *testing.T) {
 		client := newFakeWriteClient()
@@ -167,7 +189,7 @@ func TestImageValidationFailsBeforeSlackCalls(t *testing.T) {
 		t.Fatal(err)
 	}
 	realImage := filepath.Join(dir, "real.png")
-	if err := os.WriteFile(realImage, []byte("\x89PNG\r\n\x1a\nimage"), 0o600); err != nil {
+	if err := os.WriteFile(realImage, validPNG(t, 2), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	symlink := filepath.Join(dir, "link.png")
@@ -175,7 +197,12 @@ func TestImageValidationFailsBeforeSlackCalls(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	for _, path := range []string{filepath.Join(dir, "missing.png"), nonImage, symlink, dir} {
+	prefixedGarbage := filepath.Join(dir, "prefixed-garbage.png")
+	if err := os.WriteFile(prefixedGarbage, []byte("\x89PNG\r\n\x1a\nnot-an-image"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	for _, path := range []string{filepath.Join(dir, "missing.png"), nonImage, prefixedGarbage, symlink, dir} {
 		t.Run(filepath.Base(path), func(t *testing.T) {
 			client := newFakeWriteClient()
 			stdout, stderr, code := runWrite(t, client, []string{
@@ -192,9 +219,34 @@ func TestImageValidationFailsBeforeSlackCalls(t *testing.T) {
 	}
 }
 
+func TestImageUploadUsesValidatedSnapshotWhenSourceChangesDuringPreflight(t *testing.T) {
+	imagePath := filepath.Join(t.TempDir(), "image.png")
+	original := validPNG(t, 3)
+	if err := os.WriteFile(imagePath, original, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	client := newFakeWriteClient()
+	client.uploadedFileID = "F1"
+	client.messageResult = slackapi.MessageResult{ChannelID: "C123", TS: "1700000001.000002"}
+	client.channelCheckHook = func() {
+		if err := os.WriteFile(imagePath, []byte("changed after validation"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	_, stderr, code := runWrite(t, client, []string{
+		"post", "--channel", "C123", "--text", "image", "--image", imagePath,
+	}, nil)
+	if code != ExitOK || stderr != "" {
+		t.Fatalf("exit=%d stderr=%q", code, stderr)
+	}
+	if !bytes.Equal(client.uploadBody, original) {
+		t.Fatalf("uploaded bytes changed: got=%d want=%d", len(client.uploadBody), len(original))
+	}
+}
+
 func TestImagePostFailureReportsPartialSuccessWithoutInputLeak(t *testing.T) {
 	imagePath := filepath.Join(t.TempDir(), "image.png")
-	if err := os.WriteFile(imagePath, []byte("\x89PNG\r\n\x1a\nimage"), 0o600); err != nil {
+	if err := os.WriteFile(imagePath, validPNG(t, 4), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	client := newFakeWriteClient()
@@ -223,6 +275,38 @@ func TestImagePostFailureReportsPartialSuccessWithoutInputLeak(t *testing.T) {
 	if strings.Contains(stderr, "private text") || strings.Contains(stderr, imagePath) {
 		t.Fatalf("stderr leaked input: %q", stderr)
 	}
+}
+
+func TestUploadCompletionErrorReportsKnownFileAsPartial(t *testing.T) {
+	imagePath := filepath.Join(t.TempDir(), "image.png")
+	if err := os.WriteFile(imagePath, validPNG(t, 5), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	client := newFakeWriteClient()
+	client.uploadedFileID = "F1"
+	client.uploadError = &slackapi.OutcomeError{Err: &slackapi.APIError{Method: "files.completeUploadExternal", Code: "internal_error"}, FileID: "F1"}
+	stdout, stderr, code := runWrite(t, client, []string{
+		"post", "--channel", "C123", "--text", "private text", "--image", imagePath,
+	}, nil)
+	if code != ExitAuthPermissions || stdout != "" {
+		t.Fatalf("exit=%d stdout=%q", code, stdout)
+	}
+	assertPartialError(t, stderr, "internal_error", "post", "C123", "", "", "F1")
+}
+
+func TestSuccessfulWriteWithStdoutFailureReportsRecoveryIdentifiers(t *testing.T) {
+	client := newFakeWriteClient()
+	client.messageResult = slackapi.MessageResult{ChannelID: "C123", TS: "1700000001.000002"}
+	var stderr bytes.Buffer
+	code := Run(t.Context(), Config{
+		Args: []string{"reply", "--channel", "C123", "--thread-ts", "1700000000.000001", "--text", "reply"},
+		Env:  mapEnv{"SLACK_BOT_TOKEN": "xoxb-test"}, Client: client,
+		Stdout: failingWriter{}, Stderr: &stderr,
+	})
+	if code != ExitInternal {
+		t.Fatalf("exit=%d stderr=%q", code, stderr.String())
+	}
+	assertPartialError(t, stderr.String(), "result_write_failed", "reply", "C123", "1700000000.000001", "1700000001.000002", "")
 }
 
 func TestWriteHelpDoesNotLoadConfigurationOrCallSlack(t *testing.T) {
@@ -263,6 +347,15 @@ type fakeWriteClient struct {
 	removeReactionError    error
 	addReactionRequests    []slackapi.ReactionRequest
 	removeReactionRequests []slackapi.ReactionRequest
+	channelCheckHook       func()
+}
+
+func (c *fakeWriteClient) CheckChannelAccess(ctx context.Context, token string, channelID string) error {
+	if c.channelCheckHook != nil {
+		c.channelCheckHook()
+		c.channelCheckHook = nil
+	}
+	return c.fakeClient.CheckChannelAccess(ctx, token, channelID)
 }
 
 func newFakeWriteClient() *fakeWriteClient {
@@ -340,3 +433,41 @@ func assertErrorJSON(t *testing.T, raw string, code string, partial bool) {
 		t.Fatalf("error JSON = %#v", got)
 	}
 }
+
+func assertPartialError(t *testing.T, raw string, code string, operation string, channelID string, threadTS string, ts string, fileID string) {
+	t.Helper()
+	var got struct {
+		OK    bool `json:"ok"`
+		Error struct {
+			Code      string `json:"code"`
+			Partial   bool   `json:"partial"`
+			Operation string `json:"operation"`
+			ChannelID string `json:"channel_id"`
+			ThreadTS  string `json:"thread_ts"`
+			TS        string `json:"ts"`
+			FileID    string `json:"file_id"`
+		} `json:"error"`
+	}
+	if err := json.Unmarshal([]byte(raw), &got); err != nil {
+		t.Fatalf("not JSON: %q: %v", raw, err)
+	}
+	if got.OK || got.Error.Code != code || !got.Error.Partial || got.Error.Operation != operation ||
+		got.Error.ChannelID != channelID || got.Error.ThreadTS != threadTS || got.Error.TS != ts || got.Error.FileID != fileID {
+		t.Fatalf("partial error JSON = %#v", got)
+	}
+}
+
+func validPNG(t *testing.T, value uint8) []byte {
+	t.Helper()
+	img := image.NewRGBA(image.Rect(0, 0, 1, 1))
+	img.SetRGBA(0, 0, color.RGBA{R: value, G: value, B: value, A: 255})
+	var encoded bytes.Buffer
+	if err := png.Encode(&encoded, img); err != nil {
+		t.Fatalf("encode PNG: %v", err)
+	}
+	return encoded.Bytes()
+}
+
+type failingWriter struct{}
+
+func (failingWriter) Write([]byte) (int, error) { return 0, errors.New("write failed") }

@@ -5,10 +5,14 @@ import (
 	"encoding/json"
 	"errors"
 	"flag"
+	"image/gif"
+	"image/jpeg"
+	"image/png"
 	"io"
 	"net/http"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"unicode/utf8"
 
@@ -19,6 +23,8 @@ const (
 	maxMessageRunes = 40000
 	maxMessageBytes = maxMessageRunes * utf8.UTFMax
 )
+
+var slackTimestampPattern = regexp.MustCompile(`^[0-9]+\.[0-9]+$`)
 
 type writeResult struct {
 	OK        bool   `json:"ok"`
@@ -36,10 +42,15 @@ type writeErrorEnvelope struct {
 }
 
 type writeErrorDetail struct {
-	Code    string `json:"code"`
-	Message string `json:"message"`
-	Partial bool   `json:"partial"`
-	FileID  string `json:"file_id,omitempty"`
+	Code      string `json:"code"`
+	Message   string `json:"message"`
+	Partial   bool   `json:"partial"`
+	Operation string `json:"operation,omitempty"`
+	ChannelID string `json:"channel_id,omitempty"`
+	ThreadTS  string `json:"thread_ts,omitempty"`
+	TS        string `json:"ts,omitempty"`
+	Name      string `json:"name,omitempty"`
+	FileID    string `json:"file_id,omitempty"`
 }
 
 type imageInput struct {
@@ -66,6 +77,9 @@ func runMessageWrite(ctx context.Context, cfg Config, client SlackClient, env En
 	if operation == "reply" && strings.TrimSpace(*threadTS) == "" {
 		return writeFailure(stderr, ExitUsage, "usage_error", "A thread root timestamp is required", false, "")
 	}
+	if operation == "reply" && !validSlackTimestamp(*threadTS) {
+		return writeFailure(stderr, ExitUsage, "invalid_timestamp", "Timestamp must use Slack's seconds.fraction format", false, "")
+	}
 	if operation == "post" && strings.TrimSpace(*threadTS) != "" {
 		return writeFailure(stderr, ExitUsage, "usage_error", "A thread timestamp is valid only for reply", false, "")
 	}
@@ -85,7 +99,7 @@ func runMessageWrite(ctx context.Context, cfg Config, client SlackClient, env En
 		if err != nil {
 			return writeFailure(stderr, ExitUsage, "invalid_image", "Image must be a regular PNG, JPEG, or GIF file", false, "")
 		}
-		defer image.file.Close()
+		defer image.close()
 	}
 
 	botToken, ok := writeBotToken(env, stderr)
@@ -105,7 +119,9 @@ func runMessageWrite(ctx context.Context, cfg Config, client SlackClient, env En
 	if image != nil {
 		fileID, err = writer.UploadImage(ctx, botToken, image.filename, image.contentType, image.size, image.file)
 		if err != nil {
-			return writeSlackError(stderr, err, false, "")
+			return writeSlackError(stderr, err, writeResult{
+				Operation: operation, ChannelID: channelID, ThreadTS: strings.TrimSpace(*threadTS), FileID: fileID,
+			})
 		}
 	}
 	request := slackapi.MessageRequest{
@@ -118,14 +134,16 @@ func runMessageWrite(ctx context.Context, cfg Config, client SlackClient, env En
 	}
 	result, err := writer.PostMessage(ctx, botToken, request)
 	if err != nil {
-		return writeSlackError(stderr, err, fileID != "", fileID)
+		return writeSlackError(stderr, err, writeResult{
+			Operation: operation, ChannelID: channelID, ThreadTS: request.ThreadTS, FileID: fileID,
+		})
 	}
 	output := writeResult{
 		OK: true, Operation: operation, ChannelID: result.ChannelID,
 		ThreadTS: request.ThreadTS, TS: result.TS, FileID: fileID,
 	}
 	if err := json.NewEncoder(stdout).Encode(output); err != nil {
-		return writeFailure(stderr, ExitInternal, "result_write_failed", "Slack write succeeded but its result could not be written", true, fileID)
+		return writeFailureWithResult(stderr, ExitInternal, "result_write_failed", "Slack write succeeded but its result could not be written", output)
 	}
 	return ExitOK
 }
@@ -143,6 +161,9 @@ func runReaction(ctx context.Context, client SlackClient, env Env, stdout io.Wri
 	if err := flags.Parse(args[1:]); err != nil || flags.NArg() != 0 ||
 		strings.TrimSpace(*channel) == "" || strings.TrimSpace(*ts) == "" || strings.TrimSpace(*name) == "" {
 		return writeFailure(stderr, ExitUsage, "usage_error", "Reaction requires channel, timestamp, and name", false, "")
+	}
+	if !validSlackTimestamp(*ts) {
+		return writeFailure(stderr, ExitUsage, "invalid_timestamp", "Timestamp must use Slack's seconds.fraction format", false, "")
 	}
 	botToken, ok := writeBotToken(env, stderr)
 	if !ok {
@@ -163,14 +184,17 @@ func runReaction(ctx context.Context, client SlackClient, env Env, stdout io.Wri
 		err = writer.RemoveReaction(ctx, botToken, request)
 	}
 	if err != nil {
-		return writeSlackError(stderr, err, false, "")
+		return writeSlackError(stderr, err, writeResult{
+			Operation: "reaction." + operation, ChannelID: channelID,
+			TS: request.TS, Name: request.Name,
+		})
 	}
 	output := writeResult{
 		OK: true, Operation: "reaction." + operation, ChannelID: channelID,
 		TS: request.TS, Name: request.Name,
 	}
 	if err := json.NewEncoder(stdout).Encode(output); err != nil {
-		return writeFailure(stderr, ExitInternal, "result_write_failed", "Slack write succeeded but its result could not be written", true, "")
+		return writeFailureWithResult(stderr, ExitInternal, "result_write_failed", "Slack write succeeded but its result could not be written", output)
 	}
 	return ExitOK
 }
@@ -204,27 +228,45 @@ func validateMessageText(value string) (string, error) {
 	return value, nil
 }
 
+func validSlackTimestamp(value string) bool {
+	return slackTimestampPattern.MatchString(strings.TrimSpace(value))
+}
+
 func openImage(filename string) (*imageInput, error) {
 	info, err := os.Lstat(filename)
 	if err != nil || !info.Mode().IsRegular() {
 		return nil, errors.New("image is not a regular file")
 	}
-	file, err := os.Open(filename)
+	source, err := os.Open(filename)
 	if err != nil {
 		return nil, err
 	}
-	closeOnError := true
-	defer func() {
-		if closeOnError {
-			_ = file.Close()
-		}
-	}()
-	openedInfo, err := file.Stat()
+	defer source.Close()
+	openedInfo, err := source.Stat()
 	if err != nil || !openedInfo.Mode().IsRegular() || !os.SameFile(info, openedInfo) || openedInfo.Size() == 0 {
 		return nil, errors.New("image changed or is empty")
 	}
+
+	snapshot, err := os.CreateTemp("", "slack-watch-image-*")
+	if err != nil {
+		return nil, err
+	}
+	cleanup := true
+	defer func() {
+		if cleanup {
+			_ = snapshot.Close()
+			_ = os.Remove(snapshot.Name())
+		}
+	}()
+	copied, err := io.Copy(snapshot, io.LimitReader(source, openedInfo.Size()+1))
+	if err != nil || copied != openedInfo.Size() {
+		return nil, errors.New("image changed while reading")
+	}
+	if _, err := snapshot.Seek(0, io.SeekStart); err != nil {
+		return nil, err
+	}
 	header := make([]byte, 512)
-	n, err := io.ReadFull(file, header)
+	n, err := io.ReadFull(snapshot, header)
 	if err != nil && !errors.Is(err, io.ErrUnexpectedEOF) {
 		return nil, err
 	}
@@ -232,11 +274,39 @@ func openImage(filename string) (*imageInput, error) {
 	if contentType != "image/png" && contentType != "image/jpeg" && contentType != "image/gif" {
 		return nil, errors.New("unsupported image type")
 	}
-	if _, err := file.Seek(0, io.SeekStart); err != nil {
+	if _, err := snapshot.Seek(0, io.SeekStart); err != nil {
 		return nil, err
 	}
-	closeOnError = false
-	return &imageInput{file: file, filename: filepath.Base(filename), contentType: contentType, size: openedInfo.Size()}, nil
+	if err := decodeImage(snapshot, contentType); err != nil {
+		return nil, errors.New("invalid image content")
+	}
+	if _, err := snapshot.Seek(0, io.SeekStart); err != nil {
+		return nil, err
+	}
+	cleanup = false
+	return &imageInput{file: snapshot, filename: filepath.Base(filename), contentType: contentType, size: copied}, nil
+}
+
+func decodeImage(reader io.Reader, contentType string) error {
+	switch contentType {
+	case "image/png":
+		_, err := png.Decode(reader)
+		return err
+	case "image/jpeg":
+		_, err := jpeg.Decode(reader)
+		return err
+	case "image/gif":
+		_, err := gif.Decode(reader)
+		return err
+	default:
+		return errors.New("unsupported image type")
+	}
+}
+
+func (i *imageInput) close() {
+	name := i.file.Name()
+	_ = i.file.Close()
+	_ = os.Remove(name)
 }
 
 func writeBotToken(env Env, stderr io.Writer) (string, bool) {
@@ -248,19 +318,42 @@ func writeBotToken(env Env, stderr io.Writer) (string, bool) {
 	return token, true
 }
 
-func writeSlackError(stderr io.Writer, err error, partial bool, fileID string) int {
+func writeSlackError(stderr io.Writer, err error, context writeResult) int {
 	code := "slack_request_failed"
 	var apiErr *slackapi.APIError
 	if errors.As(err, &apiErr) && apiErr.Code != "" {
 		code = apiErr.Code
 	}
-	return writeFailure(stderr, ExitAuthPermissions, code, "Slack rejected or could not complete the write operation", partial, fileID)
+	partial := context.FileID != ""
+	var outcomeErr *slackapi.OutcomeError
+	if errors.As(err, &outcomeErr) {
+		partial = true
+		if context.FileID == "" {
+			context.FileID = outcomeErr.FileID
+		}
+	}
+	if !partial {
+		context = writeResult{}
+	}
+	return writeFailureWithContext(stderr, ExitAuthPermissions, code, "Slack rejected or could not complete the write operation", partial, context)
 }
 
 func writeFailure(stderr io.Writer, exitCode int, code string, message string, partial bool, fileID string) int {
+	return writeFailureWithContext(stderr, exitCode, code, message, partial, writeResult{FileID: fileID})
+}
+
+func writeFailureWithResult(stderr io.Writer, exitCode int, code string, message string, result writeResult) int {
+	return writeFailureWithContext(stderr, exitCode, code, message, true, result)
+}
+
+func writeFailureWithContext(stderr io.Writer, exitCode int, code string, message string, partial bool, result writeResult) int {
 	payload := writeErrorEnvelope{
-		OK:    false,
-		Error: writeErrorDetail{Code: code, Message: message, Partial: partial, FileID: fileID},
+		OK: false,
+		Error: writeErrorDetail{
+			Code: code, Message: message, Partial: partial,
+			Operation: result.Operation, ChannelID: result.ChannelID, ThreadTS: result.ThreadTS,
+			TS: result.TS, Name: result.Name, FileID: result.FileID,
+		},
 	}
 	_ = json.NewEncoder(stderr).Encode(payload)
 	return exitCode

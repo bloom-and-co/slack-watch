@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -29,6 +30,14 @@ type ReactionRequest struct {
 	TS        string
 	Name      string
 }
+
+type OutcomeError struct {
+	Err    error
+	FileID string
+}
+
+func (e *OutcomeError) Error() string { return e.Err.Error() }
+func (e *OutcomeError) Unwrap() error { return e.Err }
 
 type MessageWriter interface {
 	PostMessage(context.Context, string, MessageRequest) (MessageResult, error)
@@ -74,10 +83,13 @@ func (c *Client) PostMessage(ctx context.Context, botToken string, request Messa
 
 	var response apiResponse
 	if err := c.postJSON(ctx, "chat.postMessage", botToken, payload, &response); err != nil {
+		if outcomeUncertain(err) {
+			return MessageResult{}, &OutcomeError{Err: err}
+		}
 		return MessageResult{}, err
 	}
 	if response.Channel == "" || response.TS == "" {
-		return MessageResult{}, fmt.Errorf("slack API chat.postMessage response missing channel or ts")
+		return MessageResult{}, &OutcomeError{Err: fmt.Errorf("slack API chat.postMessage response missing channel or ts")}
 	}
 	return MessageResult{ChannelID: response.Channel, TS: response.TS}, nil
 }
@@ -102,10 +114,15 @@ func (c *Client) UploadImage(ctx context.Context, botToken string, filename stri
 	}{Files: []uploadedFile{{ID: target.FileID, Title: filename}}}
 	var completed apiResponse
 	if err := c.postJSON(ctx, "files.completeUploadExternal", botToken, completePayload, &completed); err != nil {
+		if outcomeUncertain(err) {
+			return target.FileID, &OutcomeError{Err: err, FileID: target.FileID}
+		}
 		return "", err
 	}
 	if len(completed.Files) == 0 || completed.Files[0].ID == "" {
-		return "", fmt.Errorf("slack API files.completeUploadExternal response missing file id")
+		return target.FileID, &OutcomeError{
+			Err: fmt.Errorf("slack API files.completeUploadExternal response missing file id"), FileID: target.FileID,
+		}
 	}
 	return completed.Files[0].ID, nil
 }
@@ -125,7 +142,11 @@ func (c *Client) reaction(ctx context.Context, method string, botToken string, r
 		Name      string `json:"name"`
 	}{Channel: request.ChannelID, Timestamp: request.TS, Name: request.Name}
 	var response apiResponse
-	return c.postJSON(ctx, method, botToken, payload, &response)
+	err := c.postJSON(ctx, method, botToken, payload, &response)
+	if err != nil && outcomeUncertain(err) {
+		return &OutcomeError{Err: err}
+	}
+	return err
 }
 
 func (c *Client) postJSON(ctx context.Context, method string, token string, payload any, out *apiResponse) error {
@@ -180,4 +201,12 @@ func splitRunes(value string, limit int) []string {
 		runes = runes[end:]
 	}
 	return chunks
+}
+
+func outcomeUncertain(err error) bool {
+	var apiErr *APIError
+	if !errors.As(err, &apiErr) {
+		return true
+	}
+	return apiErr.Code == "internal_error" || apiErr.Code == "fatal_error" || apiErr.HTTPStatus >= 500
 }
