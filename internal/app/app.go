@@ -10,13 +10,18 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"sort"
 	"strings"
 
+	"github.com/bloom-and-co/slack-watch/internal/catchup"
+	"github.com/bloom-and-co/slack-watch/internal/eventbuffer"
 	"github.com/bloom-and-co/slack-watch/internal/profilelock"
 	"github.com/bloom-and-co/slack-watch/internal/settings"
 	"github.com/bloom-and-co/slack-watch/internal/slackapi"
+	"github.com/bloom-and-co/slack-watch/internal/slackevents"
 	"github.com/bloom-and-co/slack-watch/internal/socketmode"
 	"github.com/bloom-and-co/slack-watch/internal/updater"
+	"github.com/bloom-and-co/slack-watch/internal/watchstate"
 )
 
 const (
@@ -52,6 +57,7 @@ type Config struct {
 	Stderr        io.Writer
 	Client        SlackClient
 	LockDir       string
+	StateDir      string
 	RunSocketMode func(context.Context, socketmode.Runner) error
 	RunUpdate     func(context.Context, io.Writer, io.Writer) error
 	LoadSettings  func() (settings.Values, error)
@@ -79,13 +85,13 @@ func Run(ctx context.Context, cfg Config) int {
 		printHelp(stdout)
 		return ExitOK
 	}
-	if len(args) > 1 && (args[0] == "doctor" || args[0] == "tail" || args[0] == "update") && isHelpArg(args[1]) {
+	if len(args) > 1 && (args[0] == "doctor" || args[0] == "tail" || args[0] == "thread" || args[0] == "update") && isHelpArg(args[1]) {
 		printHelp(stdout)
 		return ExitOK
 	}
 
 	switch args[0] {
-	case "doctor", "tail", "update":
+	case "doctor", "tail", "thread", "update":
 	default:
 		fmt.Fprintf(stderr, "unknown command: %s\n", args[0])
 		printHelp(stderr)
@@ -130,6 +136,8 @@ func Run(ctx context.Context, cfg Config) int {
 		return runDoctor(ctx, client, env, stdout, stderr)
 	case "tail":
 		return runTail(ctx, cfg, client, env, stdout, stderr, args[1:], defaults)
+	case "thread":
+		return runThread(ctx, client, env, stdout, stderr, args[1:])
 	}
 	return ExitInternal
 }
@@ -201,11 +209,6 @@ func runTail(ctx context.Context, cfg Config, client SlackClient, env Env, stdou
 	if err := flags.Parse(args); err != nil {
 		return ExitUsage
 	}
-	if !*noState {
-		fmt.Fprintln(stderr, "stateful catch-up is not implemented in this ticket; pass --no-state")
-		return ExitConfig
-	}
-
 	appToken, botToken, ok := requiredTokens(env, stderr)
 	if !ok {
 		return ExitConfig
@@ -233,7 +236,7 @@ func runTail(ctx context.Context, cfg Config, client SlackClient, env Env, stdou
 		return ExitAuthPermissions
 	}
 	if *channel != "" {
-		if err := checkTailChannel(ctx, client, botToken, *channel); err != nil {
+		if _, err := resolveAccessibleChannel(ctx, client, botToken, *channel); err != nil {
 			fmt.Fprintf(stderr, "channel check failed for %s: %v\n", *channel, err)
 			return ExitAuthPermissions
 		}
@@ -259,6 +262,9 @@ func runTail(ctx context.Context, cfg Config, client SlackClient, env Env, stdou
 			return runner.Run(ctx)
 		}
 	}
+	if !*noState {
+		return runStatefulTail(ctx, cfg, client, runner, botToken, *profile, limit, stdout, stderr, runSocketMode)
+	}
 	if err := runSocketMode(ctx, runner); err != nil {
 		fmt.Fprintf(stderr, "tail failed: %v\n", err)
 		return ExitInternal
@@ -267,26 +273,186 @@ func runTail(ctx context.Context, cfg Config, client SlackClient, env Env, stdou
 }
 
 func checkTailChannel(ctx context.Context, client SlackClient, botToken string, channel string) error {
+	_, err := resolveAccessibleChannel(ctx, client, botToken, channel)
+	return err
+}
+
+func resolveAccessibleChannel(ctx context.Context, client SlackClient, botToken string, channel string) (string, error) {
 	channel = strings.TrimSpace(channel)
 	if channel == "" {
-		return errors.New("channel is empty")
+		return "", errors.New("channel is empty")
 	}
 	var directErr error
 	if looksLikeSlackChannelID(channel) {
 		directErr = client.CheckChannelAccess(ctx, botToken, channel)
 		if directErr == nil {
-			return nil
+			return channel, nil
 		}
 	}
 
 	channelID, err := client.ResolveChannelName(ctx, botToken, channel)
 	if err != nil {
 		if directErr != nil {
-			return fmt.Errorf("direct channel check failed: %v; channel name lookup failed: %v", directErr, err)
+			return "", fmt.Errorf("direct channel check failed: %v; channel name lookup failed: %v", directErr, err)
 		}
-		return err
+		return "", err
 	}
-	return client.CheckChannelAccess(ctx, botToken, channelID)
+	if err := client.CheckChannelAccess(ctx, botToken, channelID); err != nil {
+		return "", err
+	}
+	return channelID, nil
+}
+
+func runStatefulTail(
+	ctx context.Context,
+	cfg Config,
+	client SlackClient,
+	runner socketmode.Runner,
+	botToken string,
+	profile string,
+	limit int,
+	stdout io.Writer,
+	stderr io.Writer,
+	runSocketMode func(context.Context, socketmode.Runner) error,
+) int {
+	reader, ok := client.(catchup.SlackReader)
+	if !ok {
+		fmt.Fprintln(stderr, "tail failed: Slack client does not support history recovery")
+		return ExitInternal
+	}
+	statePath, err := tailStatePath(cfg.StateDir, profile)
+	if err != nil {
+		fmt.Fprintf(stderr, "tail state path: %v\n", err)
+		return ExitInternal
+	}
+	state, err := watchstate.Open(statePath)
+	if err != nil {
+		fmt.Fprintf(stderr, "tail state failed: %v\n", err)
+		return ExitInternal
+	}
+	defer state.Close()
+
+	service := &catchup.Service{
+		Slack: reader, State: state, BotToken: botToken,
+		BotUserID: runner.BotUserID, BotID: runner.BotID, IncludeSelf: runner.IncludeSelf,
+		Out: stdout, MaxEvents: limit,
+	}
+	runCtx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	gate := eventbuffer.New(statefulDelivery(runCtx, service, limit))
+	ready := make(chan struct{})
+	runner.Ready = ready
+	runner.Emit = func(_ context.Context, event slackevents.Event) error { return gate.Add(event) }
+	runner.MaxEvents = 0
+	runnerDone := make(chan error, 1)
+	go func() { runnerDone <- runSocketMode(runCtx, runner) }()
+
+	select {
+	case <-ready:
+	case err := <-runnerDone:
+		if err != nil {
+			fmt.Fprintf(stderr, "tail failed before catch-up: %v\n", err)
+			return ExitInternal
+		}
+		fmt.Fprintln(stderr, "tail failed before catch-up: Socket Mode exited before connecting")
+		return ExitInternal
+	case <-ctx.Done():
+		return ExitOK
+	}
+
+	if err := service.Sync(runCtx); err != nil {
+		cancel()
+		<-runnerDone
+		if errors.Is(err, catchup.ErrLimitReached) {
+			return ExitOK
+		}
+		fmt.Fprintf(stderr, "tail catch-up failed: %v\n", err)
+		return ExitInternal
+	}
+	if err := gate.Open(); err != nil {
+		cancel()
+		<-runnerDone
+		if errors.Is(err, catchup.ErrLimitReached) {
+			return ExitOK
+		}
+		fmt.Fprintf(stderr, "tail buffered event failed: %v\n", err)
+		return ExitInternal
+	}
+	if limit > 0 && service.Emitted() >= limit {
+		cancel()
+		<-runnerDone
+		return ExitOK
+	}
+	if err := <-runnerDone; err != nil {
+		if errors.Is(err, catchup.ErrLimitReached) {
+			return ExitOK
+		}
+		fmt.Fprintf(stderr, "tail failed: %v\n", err)
+		return ExitInternal
+	}
+	return ExitOK
+}
+
+func statefulDelivery(ctx context.Context, service *catchup.Service, limit int) func(slackevents.Event) error {
+	return func(event slackevents.Event) error {
+		delivered, err := service.Deliver(ctx, event)
+		if err != nil {
+			return err
+		}
+		if delivered && limit > 0 && service.Emitted() >= limit {
+			return catchup.ErrLimitReached
+		}
+		return nil
+	}
+}
+
+func runThread(ctx context.Context, client SlackClient, env Env, stdout io.Writer, stderr io.Writer, args []string) int {
+	flags := flag.NewFlagSet("thread", flag.ContinueOnError)
+	flags.SetOutput(stderr)
+	channel := flags.String("channel", "", "Slack channel ID or name")
+	threadTS := flags.String("thread-ts", "", "Slack thread root timestamp")
+	if err := flags.Parse(args); err != nil {
+		return ExitUsage
+	}
+	if flags.NArg() != 0 || strings.TrimSpace(*channel) == "" || strings.TrimSpace(*threadTS) == "" {
+		fmt.Fprintln(stderr, "thread requires --channel and --thread-ts")
+		return ExitUsage
+	}
+	botToken, ok := requiredBotToken(env, stderr)
+	if !ok {
+		return ExitConfig
+	}
+	channelID, err := resolveAccessibleChannel(ctx, client, botToken, *channel)
+	if err != nil {
+		fmt.Fprintf(stderr, "channel check failed for %s: %v\n", *channel, err)
+		return ExitAuthPermissions
+	}
+	reader, ok := client.(catchup.SlackReader)
+	if !ok {
+		fmt.Fprintln(stderr, "thread failed: Slack client does not support thread retrieval")
+		return ExitInternal
+	}
+	messages, err := reader.ConversationReplies(ctx, botToken, channelID, strings.TrimSpace(*threadTS))
+	if err != nil {
+		fmt.Fprintf(stderr, "thread failed: %v\n", err)
+		return ExitAuthPermissions
+	}
+	sort.Slice(messages, func(i, j int) bool { return messages[i].TS < messages[j].TS })
+	for _, message := range messages {
+		message.Channel = channelID
+		if message.ThreadTS == message.TS {
+			message.ThreadTS = ""
+		}
+		event, include := slackevents.ConvertEvent(slackevents.SocketEvent{Event: message}, slackevents.Options{IncludeSelf: true, Source: "thread"})
+		if !include {
+			continue
+		}
+		if err := slackevents.WriteEvent(stdout, event); err != nil {
+			fmt.Fprintf(stderr, "write stdout: %v\n", err)
+			return ExitInternal
+		}
+	}
+	return ExitOK
 }
 
 func looksLikeSlackChannelID(channel string) bool {
@@ -308,6 +474,15 @@ func requiredTokens(env Env, stderr io.Writer) (string, string, bool) {
 	return appToken, botToken, !missing
 }
 
+func requiredBotToken(env Env, stderr io.Writer) (string, bool) {
+	botToken := env.Getenv("SLACK_BOT_TOKEN")
+	if botToken == "" {
+		fmt.Fprintln(stderr, "missing SLACK_BOT_TOKEN")
+		return "", false
+	}
+	return botToken, true
+}
+
 func tailLockPath(lockDir string, profile string) (string, error) {
 	if profile == "" || profile == "." || profile == ".." || strings.ContainsAny(profile, `/\`) {
 		return "", errors.New("invalid profile")
@@ -322,6 +497,20 @@ func tailLockPath(lockDir string, profile string) (string, error) {
 	return filepath.Join(lockDir, profile+".lock"), nil
 }
 
+func tailStatePath(stateDir string, profile string) (string, error) {
+	if _, err := tailLockPath(".", profile); err != nil {
+		return "", err
+	}
+	if stateDir == "" {
+		cacheDir, err := os.UserCacheDir()
+		if err != nil {
+			return "", err
+		}
+		stateDir = filepath.Join(cacheDir, "slack-watch", "state")
+	}
+	return filepath.Join(stateDir, profile+".db"), nil
+}
+
 func printHelp(w io.Writer) {
 	fmt.Fprint(w, `slack-watch - stream Slack Socket Mode message events as NDJSON.
 
@@ -331,8 +520,9 @@ SYNOPSIS
   slack-watch update
   slack-watch tail [--no-state] [--include-self] [--channel ID_OR_NAME]
                    [--once | --max-events N] [--profile NAME]
+  slack-watch thread --channel ID_OR_NAME --thread-ts TS
   slack-watch {-h|--help|help}
-  slack-watch {doctor|tail|update} {-h|--help|help}
+  slack-watch {doctor|tail|thread|update} {-h|--help|help}
 
   Running with no arguments also prints this reference. Every help form exits
   0 without reading local configuration or calling Slack.
@@ -344,8 +534,14 @@ COMMANDS
     team_id, bot_user_id, bot_id, and socket_mode_ok. Tokens are never printed.
 
   tail
-    Connect to Slack Socket Mode and write live message events to stdout as
-    UTF-8 NDJSON. The command runs in the foreground for the process lifetime.
+    Connect to Socket Mode, recover messages missed since the profile's prior
+    run, then write live message events to stdout as UTF-8 NDJSON. The first
+    stateful run records a 30-day baseline without emitting old messages.
+
+  thread
+    Fetch the currently available messages in one Slack thread with
+    conversations.replies and write them chronologically as NDJSON. Requires
+    SLACK_BOT_TOKEN but not SLACK_APP_TOKEN.
 
   update
     Install the latest stable slack-watch release over the currently running
@@ -354,8 +550,8 @@ COMMANDS
 
 TAIL OPTIONS
   --no-state
-    Stream live events without SQLite catch-up. Required in this release unless
-    tail.no_state is true in .slack-watch.yaml.
+    Stream live events without SQLite catch-up. No messages or replies received
+    while tail is stopped are recovered in this mode.
 
   --include-self
     Include messages sent by this bot. Bot-authored messages are otherwise
@@ -373,9 +569,17 @@ TAIL OPTIONS
     Exit after N emitted events. A non-positive value means no event-count limit.
 
   --profile NAME
-    Use NAME for the local process lock. Default: default. A profile separates
-    locks only; it does not select a Slack workspace or credential set. NAME
-    must not be empty, ".", or ".." and must not contain "/" or "\\".
+    Use NAME for the local process lock and profile-specific SQLite recovery
+    state. Default: default. A profile does not select a Slack workspace or
+    credential set. NAME must not be empty, ".", or ".." and
+    must not contain "/" or "\\".
+
+THREAD OPTIONS
+  --channel ID_OR_NAME
+    Required Slack channel ID or name containing the thread.
+
+  --thread-ts TS
+    Required timestamp string of the thread's root message.
 
 UPDATE BEHAVIOR
   update downloads https://slack-watch.aboutme.style with curl using HTTPS-only
@@ -459,7 +663,7 @@ PROJECT CONFIG (.slack-watch.yaml)
     tail:
       channel: example-channel
       profile: default
-      no_state: true
+      no_state: false
       include_self: false
 
   Supported keys are tail.channel, tail.profile, tail.no_state, and
@@ -482,7 +686,7 @@ OUTPUT CONTRACT
   Important fields:
     schema       Always slack-watch.event.v1.
     event        Currently message.
-    source       Currently live.
+    source       live, catch_up, or thread.
     event_id     Slack event envelope identifier when available.
     team_id      Slack workspace ID.
     channel_id   Slack conversation ID.
@@ -506,14 +710,25 @@ FILTERING AND DELIVERY
   - Slack timestamps remain strings and token values are never emitted.
   - Socket read failures cause a reconnect. Non-empty event_id values are
     deduplicated in memory for the lifetime of the tail process.
+  - Stateful tail connects Socket Mode first, buffers live events during
+    catch-up, and deduplicates overlap using profile-specific SQLite metadata.
+  - On later runs, new top-level messages and new replies whose root message is
+    no older than 30 days are recovered before buffered live events are emitted.
+  - Replies to roots older than 30 days, stopped reactions, edits, deletions,
+    and messages unavailable due to Slack retention, permissions, or rate
+    limits are not recovered. Use thread for an explicit current snapshot.
   - There is no consumer acknowledgment or end-to-end exactly-once guarantee.
-  - Events received while slack-watch is stopped are not recovered in this
-    release because persistent catch-up is not implemented.
 
 PROCESS AND STATE
   Only one tail process per profile can run at once because tail holds a local
   non-blocking lock. Use a single stream plus tee for multiple local
   consumers. The lock is released when the process exits.
+
+  Stateful tail stores only synchronization timestamps, thread reply_count and
+  latest_reply values, and delivered identifiers. It never stores message text,
+  file bodies, private file URLs, or Slack tokens. State advances after stdout
+  writes succeed. If the process stops at that boundary, replay is possible;
+  loss is avoided where Slack still exposes the event.
 
   SIGINT stops the foreground process. slack-watch does not install or run an
   OS daemon, background service, LLM, or MCP server.
@@ -540,6 +755,12 @@ EXAMPLES
   Stream all visible live messages without persistent state:
     slack-watch tail --no-state
 
+  Recover missed events with the default profile, then continue live:
+    slack-watch tail
+
+  Fetch the current contents of one thread:
+    slack-watch thread --channel example-channel --thread-ts 1700000000.000001
+
   Verify channel visibility before streaming:
     slack-watch tail --no-state --channel example-channel
 
@@ -550,8 +771,7 @@ EXAMPLES
     slack-watch tail
 
 NOT IMPLEMENTED
-  - SQLite catch-up or recovery of events received while the CLI was stopped.
-  - slack-watch post/reply/thread/reaction commands.
+  - slack-watch post/reply/reaction commands.
   - Message editing/deletion commands, file downloads, or image handling.
   - OS service installation, daemon mode, GUI, LLM orchestration, or MCP.
 

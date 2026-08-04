@@ -8,6 +8,8 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+
+	"github.com/bloom-and-co/slack-watch/internal/slackevents"
 )
 
 const defaultBaseURL = "https://slack.com/api"
@@ -29,20 +31,23 @@ type Identity struct {
 }
 
 type apiResponse struct {
-	OK               bool             `json:"ok"`
-	Error            string           `json:"error,omitempty"`
-	TeamID           string           `json:"team_id,omitempty"`
-	UserID           string           `json:"user_id,omitempty"`
-	BotID            string           `json:"bot_id,omitempty"`
-	URL              string           `json:"url,omitempty"`
-	Channels         []Channel        `json:"channels,omitempty"`
-	ResponseMetadata responseMetadata `json:"response_metadata,omitempty"`
+	OK               bool                       `json:"ok"`
+	Error            string                     `json:"error,omitempty"`
+	TeamID           string                     `json:"team_id,omitempty"`
+	UserID           string                     `json:"user_id,omitempty"`
+	BotID            string                     `json:"bot_id,omitempty"`
+	URL              string                     `json:"url,omitempty"`
+	Channels         []Channel                  `json:"channels,omitempty"`
+	Messages         []slackevents.SlackMessage `json:"messages,omitempty"`
+	ResponseMetadata responseMetadata           `json:"response_metadata,omitempty"`
 }
 
 type Channel struct {
 	ID             string `json:"id"`
 	Name           string `json:"name"`
 	NameNormalized string `json:"name_normalized,omitempty"`
+	IsMember       bool   `json:"is_member,omitempty"`
+	IsArchived     bool   `json:"is_archived,omitempty"`
 }
 
 type responseMetadata struct {
@@ -119,6 +124,89 @@ func (c *Client) ResolveChannelName(ctx context.Context, botToken string, channe
 			return "", fmt.Errorf("channel name not found: %s", name)
 		}
 	}
+}
+
+func (c *Client) ListJoinedChannels(ctx context.Context, botToken string) ([]Channel, error) {
+	channels := make([]Channel, 0)
+	cursor := ""
+	for {
+		var response apiResponse
+		values := url.Values{}
+		values.Set("types", "public_channel,private_channel")
+		values.Set("exclude_archived", "true")
+		values.Set("limit", "200")
+		if cursor != "" {
+			values.Set("cursor", cursor)
+		}
+		if err := c.get(ctx, "conversations.list", botToken, values, &response); err != nil {
+			return nil, err
+		}
+		for _, channel := range response.Channels {
+			if channel.IsMember && !channel.IsArchived && channel.ID != "" {
+				channels = append(channels, channel)
+			}
+		}
+		cursor = response.ResponseMetadata.NextCursor
+		if cursor == "" {
+			return channels, nil
+		}
+	}
+}
+
+func (c *Client) ConversationHistory(ctx context.Context, botToken string, channelID string, oldest string) ([]slackevents.SlackMessage, error) {
+	values := url.Values{}
+	values.Set("channel", channelID)
+	if oldest != "" {
+		values.Set("oldest", oldest)
+	}
+	return c.paginatedMessages(ctx, "conversations.history", botToken, values, channelID)
+}
+
+func (c *Client) ConversationReplies(ctx context.Context, botToken string, channelID string, rootTS string) ([]slackevents.SlackMessage, error) {
+	values := url.Values{}
+	values.Set("channel", channelID)
+	values.Set("ts", rootTS)
+	return c.paginatedMessages(ctx, "conversations.replies", botToken, values, channelID)
+}
+
+func (c *Client) paginatedMessages(ctx context.Context, method string, token string, baseValues url.Values, channelID string) ([]slackevents.SlackMessage, error) {
+	messages := make([]slackevents.SlackMessage, 0)
+	seen := make(map[string]struct{})
+	cursor := ""
+	for {
+		values := cloneValues(baseValues)
+		values.Set("limit", "200")
+		if cursor != "" {
+			values.Set("cursor", cursor)
+		}
+		var response apiResponse
+		if err := c.get(ctx, method, token, values, &response); err != nil {
+			return nil, err
+		}
+		for _, message := range response.Messages {
+			if message.TS == "" {
+				continue
+			}
+			if _, ok := seen[message.TS]; ok {
+				continue
+			}
+			seen[message.TS] = struct{}{}
+			message.Channel = channelID
+			messages = append(messages, message)
+		}
+		cursor = response.ResponseMetadata.NextCursor
+		if cursor == "" {
+			return messages, nil
+		}
+	}
+}
+
+func cloneValues(values url.Values) url.Values {
+	cloned := make(url.Values, len(values))
+	for key, entries := range values {
+		cloned[key] = append([]string(nil), entries...)
+	}
+	return cloned
 }
 
 func normalizeChannelName(channelName string) string {

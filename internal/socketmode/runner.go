@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"sync"
 	"time"
 
 	"github.com/bloom-and-co/slack-watch/internal/slackevents"
@@ -27,6 +28,8 @@ type Runner struct {
 	Out           io.Writer
 	Err           io.Writer
 	MaxEvents     int
+	Ready         chan struct{}
+	Emit          func(context.Context, slackevents.Event) error
 }
 
 type Envelope struct {
@@ -61,6 +64,7 @@ func (r Runner) Run(ctx context.Context) error {
 
 	emitted := 0
 	seenEventIDs := map[string]struct{}{}
+	var readyOnce sync.Once
 	for {
 		if ctx.Err() != nil {
 			return nil
@@ -73,6 +77,11 @@ func (r Runner) Run(ctx context.Context) error {
 		if err != nil {
 			return err
 		}
+		readyOnce.Do(func() {
+			if r.Ready != nil {
+				close(r.Ready)
+			}
+		})
 		cancelCloseDone := make(chan struct{})
 		go func() {
 			select {
@@ -139,8 +148,14 @@ func (r Runner) readLoop(ctx context.Context, conn Conn, out io.Writer, errOut i
 		if !ok {
 			continue
 		}
-		if err := slackevents.WriteEvent(out, event); err != nil {
-			return false, err
+		if r.Emit != nil {
+			if err := r.Emit(ctx, event); err != nil {
+				return false, err
+			}
+		} else {
+			if err := slackevents.WriteEvent(out, event); err != nil {
+				return false, err
+			}
 		}
 		*emitted++
 		if r.MaxEvents > 0 && *emitted >= r.MaxEvents {

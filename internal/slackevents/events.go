@@ -31,6 +31,8 @@ type SlackMessage struct {
 	ThreadTS    string      `json:"thread_ts,omitempty"`
 	Text        string      `json:"text,omitempty"`
 	Files       []SlackFile `json:"files,omitempty"`
+	ReplyCount  int         `json:"reply_count,omitempty"`
+	LatestReply string      `json:"latest_reply,omitempty"`
 }
 
 type SlackFile struct {

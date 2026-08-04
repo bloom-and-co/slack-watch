@@ -4,14 +4,17 @@ Based on https://github.com/masuidrive/pdh/blob/4d27c41/templates/technical-refe
 
 ## Architecture overview
 
-Current implementation is a Go CLI with live Socket Mode streaming only. SQLite catch-up and write commands are not implemented yet.
+Current implementation is a Go CLI with Socket Mode streaming, SQLite-backed stopped-period recovery, and explicit thread snapshot retrieval. Write commands are not implemented yet.
 
 - `cmd/slack-watch/main.go`: CLI entrypoint. Creates an interrupt-aware context and delegates to `internal/app`.
-- `internal/app`: command parsing, exit-code mapping, environment token checks, `doctor`, `tail --no-state`, optional channel ID/name preflight, profile lock wiring.
+- `internal/app`: command parsing, exit-code mapping, environment token checks, `doctor`, stateful/stateless `tail`, `thread`, channel ID/name preflight, profile lock and state wiring.
 - `internal/settings`: strict local configuration loading, credential precedence, project tail defaults, permission checks, and fail-closed Git ignore validation.
-- `internal/slackapi`: minimal Slack Web API boundary for `auth.test`, `apps.connections.open`, `conversations.history` channel access checks, and `conversations.list` channel name resolution.
-- `internal/socketmode`: Socket Mode WebSocket runner. Opens a Socket Mode URL, ACKs envelopes, filters/dedupes live events, writes NDJSON, and reconnects after read failure.
+- `internal/slackapi`: Slack Web API boundary for auth/socket setup, paginated channel/history/thread reads, and channel ID/name resolution.
+- `internal/socketmode`: Socket Mode WebSocket runner. Opens a Socket Mode URL, ACKs envelopes, filters/dedupes live events, exposes a ready/event boundary for catch-up coordination, writes NDJSON, and reconnects after read failure.
 - `internal/slackevents`: Slack message event normalization into `slack-watch.event.v1` NDJSON.
+- `internal/watchstate`: mode-`0600` SQLite storage for channel/thread synchronization metadata and delivered message identifiers. Message bodies and credentials are not stored.
+- `internal/catchup`: first-run baseline and later top-level/recent-thread reply recovery with chronological output and stdout-before-state ordering.
+- `internal/eventbuffer`: holds live events received while history catch-up is running, then drains them through persistent deduplication.
 - `internal/profilelock`: profile-level non-blocking `flock` used by `tail`.
 - `internal/updater`: config/API-free self-update boundary. Resolves the current executable, downloads the fixed hosted bootstrap to a validated mode-`0600` temporary file, and runs it with inherited installer overrides.
 - `site/index.html`: Hangar Sitesで `slack-watch.aboutme.style` のrootへ配信するPOSIX shell bootstrap。最新release tagを1回だけ解決し、そのtagのinstallerを完全取得してから実行する。
@@ -25,16 +28,19 @@ Current implementation is a Go CLI with live Socket Mode streaming only. SQLite 
 Implemented commands:
 
 ```text
-slack-watch tail --no-state [--include-self] [--channel ID_OR_NAME] [--once|--max-events N] [--profile NAME]
+slack-watch tail [--no-state] [--include-self] [--channel ID_OR_NAME] [--once|--max-events N] [--profile NAME]
+slack-watch thread --channel ID_OR_NAME --thread-ts TS
 slack-watch doctor
 slack-watch update
 ```
 
-`slack-watch --help`、`slack-watch doctor --help`、`slack-watch tail --help`、`slack-watch update --help`は同一の自己完結したreferenceをstdoutへ返し、exit `0`となる。help pathはconfiguration loaderとSlack client生成より前にreturnする。本文はcurrent CLIのcommand/option、Slack App要件、configuration precedence/safety、channel preflight、NDJSON/filtering contract、profile lock、exit codes、examples、unimplemented scopeを列挙する。`internal/app`のpermanent contract testが全sectionと主要用語、および4 entrypointの同一性を検証する。
+`slack-watch --help`、`slack-watch doctor --help`、`slack-watch tail --help`、`slack-watch thread --help`、`slack-watch update --help`は同一の自己完結したreferenceをstdoutへ返し、exit `0`となる。help pathはconfiguration loaderとSlack client生成より前にreturnする。本文はcurrent CLIのcommand/option、Slack App要件、configuration precedence/safety、channel preflight、NDJSON/filtering contract、profile lock、exit codes、examples、unimplemented scopeを列挙する。`internal/app`のpermanent contract testが全sectionと主要用語、および5 entrypointの同一性を検証する。
 
 `update`もconfiguration loaderとSlack client生成より前にdispatchされる。引数は受け付けず、`https://slack-watch.aboutme.style`を`curl --proto =https --tlsv1.2`で一時fileへ完全取得する。一時fileは作成時とdownload後で同一のmode-`0600`通常fileであり、非空の場合だけ`sh`へ渡す。既定の`SLACK_WATCH_INSTALL_DIR`はsymlink解決後のcurrent executable directoryで、caller指定済みのinstall directoryと`SLACK_WATCH_VERSION`は保持する。child environmentはruntime/network variablesとinstaller overridesのallowlistで再構成し、Slack tokenと無関係なsecret variablesを渡さない。child stdout/stderrはCLIへ接続し、失敗はexit `70`、一時fileは全経路で削除する。
 
-`tail` requires no-state mode in the current implementation. It can be enabled by `--no-state` or `tail.no_state: true` in `.slack-watch.yaml`. Stateful SQLite catch-up is intentionally not active in this ticket.
+Stateful `tail` is the default. It connects Socket Mode first, buffers live events, records a silent 30-day baseline on first use, and on later runs emits missed top-level messages plus new replies whose roots are within the 30-day window. The buffer is then drained through the same SQLite delivered-key check. `--no-state` or `tail.no_state: true` disables all stopped-period recovery. State is profile-specific under the OS user cache directory and contains metadata only.
+
+`thread` uses `conversations.replies` with cursor pagination and needs only `SLACK_BOT_TOKEN`. It resolves and verifies the channel with the same rules as `tail`, then emits the current available snapshot in Slack timestamp order with `source = thread`.
 
 When `--channel ID_OR_NAME` is provided, `tail` verifies the channel before opening Socket Mode. ID-like values are checked directly with `conversations.history`; if that fails, or if the value does not look like a Slack channel ID, `conversations.list` resolves the name and then `conversations.history` verifies read access. Inaccessible channels exit with code 77 instead of waiting silently.
 
@@ -63,7 +69,7 @@ Exit codes currently used:
 
 ## NDJSON event contract
 
-Live message events are written as compact UTF-8 NDJSON, one JSON object per line, schema `slack-watch.event.v1`.
+Live, catch-up, and thread snapshot message events are written as compact UTF-8 NDJSON, one JSON object per line, schema `slack-watch.event.v1`. Their `source` values are `live`, `catch_up`, and `thread` respectively.
 
 Top-level messages use `root_ts = ts`. Thread replies include `thread_ts` and use `root_ts = thread_ts`.
 
@@ -96,6 +102,7 @@ The installer validates the selected archive against `checksums.txt` before extr
 
 - Go is the implementation language because the target deliverable is a macOS / Linux single binary CLI. 2026-07-30 / initial setup.
 - The first implementation ticket covers live `tail --no-state` and `doctor` only; SQLite catch-up is a later ticket. 2026-07-30 / 260730-081428-stream-live-slack-messages.
+- Stateful recovery stores only channel latest timestamps, thread `reply_count`/`latest_reply`, and delivered `(channel_id, message_ts)` identifiers. Socket Mode is connected before history reads; buffered events and catch-up share the persistent dedupe path. Roots older than 30 days, stopped reactions, and unavailable Slack history remain intentionally unrecovered. 2026-08-04 / 260804-071731-recover-new-slack-history.
 - Slack timestamps remain strings throughout event conversion. 2026-07-30 / 260730-081428-stream-live-slack-messages.
 - The CLI uses `SLACK_APP_TOKEN` for `apps.connections.open` and `SLACK_BOT_TOKEN` for `auth.test`. Token values must not be printed. 2026-07-30 / 260730-081428-stream-live-slack-messages.
 - Credential discovery supports process environment, a private OS user config, and current-directory `.env`, while project defaults live in a credential-free `.slack-watch.yaml`. Secret files require mode `0600` and tracked repository `.gitignore` protection when located in Git. YAML uses strict known-field parsing via `go.yaml.in/yaml/v3`; file values are never exported to child processes. 2026-08-04 / 260803-033833-add-readme.

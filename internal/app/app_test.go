@@ -5,13 +5,18 @@ import (
 	"context"
 	"errors"
 	"io"
+	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 
+	"github.com/bloom-and-co/slack-watch/internal/catchup"
 	"github.com/bloom-and-co/slack-watch/internal/profilelock"
 	"github.com/bloom-and-co/slack-watch/internal/settings"
 	"github.com/bloom-and-co/slack-watch/internal/slackapi"
+	"github.com/bloom-and-co/slack-watch/internal/slackevents"
 	"github.com/bloom-and-co/slack-watch/internal/socketmode"
+	"github.com/bloom-and-co/slack-watch/internal/watchstate"
 )
 
 func TestHelpMentionsCommands(t *testing.T) {
@@ -42,6 +47,7 @@ func TestHelpMentionsCommands(t *testing.T) {
 		"EXAMPLES",
 		"NOT IMPLEMENTED",
 		"slack-watch tail",
+		"slack-watch thread",
 		"slack-watch doctor",
 		"slack-watch update",
 		"This command accepts no arguments",
@@ -97,14 +103,19 @@ func TestHelpMentionsCommands(t *testing.T) {
 		"message_deleted",
 		"Socket read failures cause a reconnect",
 		"deduplicated in memory",
+		"30 days",
+		"catch_up",
+		"conversations.replies",
+		"stopped reactions",
+		"older than 30 days",
+		"profile-specific SQLite",
 		"one tail process per profile",
 		"does not select a Slack workspace",
 		"SIGINT",
 		"0   success",
 		"70  internal, update, lock/profile, Socket Mode, or stdout write error",
 		"78  missing or unsafe configuration",
-		"SQLite catch-up",
-		"slack-watch post/reply/thread/reaction",
+		"slack-watch post/reply/reaction",
 	} {
 		if !strings.Contains(stdout.String(), want) {
 			t.Fatalf("help missing %q:\n%s", want, stdout.String())
@@ -118,6 +129,7 @@ func TestAllHelpEntrypointsReturnIdenticalText(t *testing.T) {
 		{}, {"-h"}, {"--help"}, {"help"},
 		{"doctor", "-h"}, {"doctor", "--help"}, {"doctor", "help"},
 		{"tail", "-h"}, {"tail", "--help"}, {"tail", "help"},
+		{"thread", "-h"}, {"thread", "--help"}, {"thread", "help"},
 		{"update", "-h"}, {"update", "--help"}, {"update", "help"},
 	} {
 		var stdout, stderr bytes.Buffer
@@ -352,20 +364,168 @@ func TestDoctorPrintsIdentityWithoutToken(t *testing.T) {
 	}
 }
 
-func TestTailRequiresNoStateForInitialTicket(t *testing.T) {
+func TestStatefulTailConnectsBeforeInitialBaselineWithoutHistoryOutput(t *testing.T) {
 	var stdout, stderr bytes.Buffer
-	code := Run(context.Background(), Config{
-		Args:   []string{"tail"},
-		Env:    mapEnv{"SLACK_APP_TOKEN": "xapp", "SLACK_BOT_TOKEN": "xoxb"},
-		Stdout: &stdout,
-		Stderr: &stderr,
-		Client: &fakeClient{},
-	})
-	if code != ExitConfig {
-		t.Fatalf("exit = %d, want %d", code, ExitConfig)
+	historyObserved := make(chan struct{})
+	client := &fakeClient{
+		identity:        slackapi.Identity{TeamID: "T1", UserID: "UBOT", BotID: "BBOT"},
+		channels:        []slackapi.Channel{{ID: "C1", IsMember: true}},
+		history:         map[string][]slackevents.SlackMessage{"C1": {{Type: "message", Channel: "C1", TS: "1785400001.000001", Text: "baseline"}}},
+		historyObserved: historyObserved,
 	}
-	if !strings.Contains(stderr.String(), "--no-state") {
-		t.Fatalf("stderr = %q", stderr.String())
+	code := Run(t.Context(), Config{
+		Args:     []string{"tail"},
+		Env:      mapEnv{"SLACK_APP_TOKEN": "xapp", "SLACK_BOT_TOKEN": "xoxb"},
+		Stdout:   &stdout,
+		Stderr:   &stderr,
+		Client:   client,
+		LockDir:  t.TempDir(),
+		StateDir: t.TempDir(),
+		RunSocketMode: func(ctx context.Context, runner socketmode.Runner) error {
+			if runner.Ready == nil || runner.Emit == nil {
+				t.Fatal("stateful runner has no Ready/Emit boundary")
+			}
+			close(runner.Ready)
+			select {
+			case <-historyObserved:
+				return nil
+			case <-ctx.Done():
+				return nil
+			}
+		},
+	})
+	if code != ExitOK {
+		t.Fatalf("exit = %d, stderr = %q", code, stderr.String())
+	}
+	if stdout.Len() != 0 {
+		t.Fatalf("initial baseline output = %q", stdout.String())
+	}
+}
+
+func TestStatefulTailRecoversHistoryBeforeBufferedLiveAndDedupesOverlap(t *testing.T) {
+	stateDir := t.TempDir()
+	baselineObserved := make(chan struct{})
+	baseline := &fakeClient{
+		identity:        slackapi.Identity{TeamID: "T1", UserID: "UBOT", BotID: "BBOT"},
+		channels:        []slackapi.Channel{{ID: "C1", IsMember: true}},
+		history:         map[string][]slackevents.SlackMessage{"C1": {{Type: "message", Channel: "C1", TS: "1785400001.000001", ReplyCount: 1, LatestReply: "1785400002.000002"}}},
+		historyObserved: baselineObserved,
+	}
+	baselineCode := Run(t.Context(), Config{
+		Args: []string{"tail"}, Env: mapEnv{"SLACK_APP_TOKEN": "xapp", "SLACK_BOT_TOKEN": "xoxb"},
+		Client: baseline, Stdout: io.Discard, Stderr: io.Discard, LockDir: t.TempDir(), StateDir: stateDir,
+		RunSocketMode: connectedRunner(baselineObserved, slackevents.Event{}),
+	})
+	if baselineCode != ExitOK {
+		t.Fatalf("baseline exit = %d", baselineCode)
+	}
+
+	historyObserved := make(chan struct{})
+	client := &fakeClient{
+		identity: slackapi.Identity{TeamID: "T1", UserID: "UBOT", BotID: "BBOT"},
+		channels: []slackapi.Channel{{ID: "C1", IsMember: true}},
+		history: map[string][]slackevents.SlackMessage{"C1": {
+			{Type: "message", Channel: "C1", TS: "1785400004.000004", Text: "new top"},
+			{Type: "message", Channel: "C1", TS: "1785400001.000001", ReplyCount: 2, LatestReply: "1785400003.000003"},
+		}},
+		replies: map[string][]slackevents.SlackMessage{"C1/1785400001.000001": {
+			{Type: "message", Channel: "C1", TS: "1785400001.000001"},
+			{Type: "message", Channel: "C1", TS: "1785400002.000002", ThreadTS: "1785400001.000001"},
+			{Type: "message", Channel: "C1", TS: "1785400003.000003", ThreadTS: "1785400001.000001", Text: "new reply"},
+		}},
+		historyObserved: historyObserved,
+	}
+	var stdout, stderr bytes.Buffer
+	liveOverlap := slackevents.Event{Schema: slackevents.Schema, Event: "message", Source: "live", ChannelID: "C1", TS: "1785400004.000004", RootTS: "1785400004.000004", Text: "new top"}
+	code := Run(t.Context(), Config{
+		Args: []string{"tail"}, Env: mapEnv{"SLACK_APP_TOKEN": "xapp", "SLACK_BOT_TOKEN": "xoxb"},
+		Client: client, Stdout: &stdout, Stderr: &stderr, LockDir: t.TempDir(), StateDir: stateDir,
+		RunSocketMode: connectedRunner(historyObserved, liveOverlap),
+	})
+	if code != ExitOK {
+		t.Fatalf("exit = %d, stderr = %q", code, stderr.String())
+	}
+	lines := strings.Split(strings.TrimSpace(stdout.String()), "\n")
+	if len(lines) != 2 || !strings.Contains(lines[0], `"ts":"1785400003.000003"`) || !strings.Contains(lines[1], `"ts":"1785400004.000004"`) {
+		t.Fatalf("stdout = %q", stdout.String())
+	}
+}
+
+func TestStatefulTailMaxEventsStopsAfterDeliveredEvent(t *testing.T) {
+	var stdout, stderr bytes.Buffer
+	historyObserved := make(chan struct{})
+	client := &fakeClient{
+		identity:        slackapi.Identity{TeamID: "T1", UserID: "UBOT", BotID: "BBOT"},
+		channels:        []slackapi.Channel{{ID: "C1", IsMember: true}},
+		history:         map[string][]slackevents.SlackMessage{"C1": {}},
+		historyObserved: historyObserved,
+	}
+	live := slackevents.Event{Schema: slackevents.Schema, Event: "message", Source: "live", ChannelID: "C1", TS: "1785400005.000005", RootTS: "1785400005.000005"}
+	code := Run(t.Context(), Config{
+		Args: []string{"tail", "--once"}, Env: mapEnv{"SLACK_APP_TOKEN": "xapp", "SLACK_BOT_TOKEN": "xoxb"},
+		Client: client, Stdout: &stdout, Stderr: &stderr, LockDir: t.TempDir(), StateDir: t.TempDir(),
+		RunSocketMode: func(ctx context.Context, runner socketmode.Runner) error {
+			close(runner.Ready)
+			<-historyObserved
+			if err := runner.Emit(ctx, live); err != nil {
+				return err
+			}
+			return errors.New("stateful event limit did not stop delivery")
+		},
+	})
+	if code != ExitOK {
+		t.Fatalf("exit = %d, stderr = %q", code, stderr.String())
+	}
+	lines := strings.Split(strings.TrimSpace(stdout.String()), "\n")
+	if len(lines) != 1 || !strings.Contains(lines[0], `"ts":"1785400005.000005"`) {
+		t.Fatalf("stdout = %q", stdout.String())
+	}
+}
+
+func TestStatefulDeliverySignalsLimitOnNthEvent(t *testing.T) {
+	state, err := watchstate.Open(filepath.Join(t.TempDir(), "state.db"))
+	if err != nil {
+		t.Fatalf("open state: %v", err)
+	}
+	defer state.Close()
+	var out bytes.Buffer
+	service := &catchup.Service{State: state, Out: &out, MaxEvents: 1}
+	deliver := statefulDelivery(t.Context(), service, 1)
+	event := slackevents.Event{Schema: slackevents.Schema, Event: "message", Source: "live", ChannelID: "C1", TS: "1785400006.000006", RootTS: "1785400006.000006"}
+	if err := deliver(event); !errors.Is(err, catchup.ErrLimitReached) {
+		t.Fatalf("delivery error = %v, want ErrLimitReached", err)
+	}
+	if service.Emitted() != 1 || !strings.Contains(out.String(), `"ts":"1785400006.000006"`) {
+		t.Fatalf("emitted = %d, stdout = %q", service.Emitted(), out.String())
+	}
+}
+
+func TestThreadOutputsCurrentSnapshotWithBotTokenOnly(t *testing.T) {
+	client := &fakeClient{
+		resolvedChannelID: "C1",
+		replies: map[string][]slackevents.SlackMessage{"C1/1700000001.000001": {
+			{Type: "message", TS: "1700000002.000002", ThreadTS: "1700000001.000001", Text: "reply"},
+			{Type: "message", TS: "1700000001.000001", ThreadTS: "1700000001.000001", Text: "root"},
+		}},
+	}
+	var stdout, stderr bytes.Buffer
+	code := Run(t.Context(), Config{
+		Args: []string{"thread", "--channel", "test-channel", "--thread-ts", "1700000001.000001"},
+		Env:  mapEnv{"SLACK_BOT_TOKEN": "xoxb"}, Client: client, Stdout: &stdout, Stderr: &stderr,
+	})
+	if code != ExitOK {
+		t.Fatalf("exit = %d, stderr = %q", code, stderr.String())
+	}
+	lines := strings.Split(strings.TrimSpace(stdout.String()), "\n")
+	if len(lines) != 2 || !strings.Contains(lines[0], `"ts":"1700000001.000001"`) ||
+		!strings.Contains(lines[1], `"thread_ts":"1700000001.000001"`) || !strings.Contains(lines[1], `"source":"thread"`) {
+		t.Fatalf("stdout = %q", stdout.String())
+	}
+	if strings.Contains(lines[0], `"thread_ts"`) {
+		t.Fatalf("thread root must not look like a reply: %q", lines[0])
+	}
+	if strings.Contains(stderr.String(), "SLACK_APP_TOKEN") {
+		t.Fatalf("thread required app token: %q", stderr.String())
 	}
 }
 
@@ -590,6 +750,26 @@ type fakeClient struct {
 	expectedResolveRaw   string
 	resolvedChannelID    string
 	nameResolveError     error
+	channels             []slackapi.Channel
+	history              map[string][]slackevents.SlackMessage
+	replies              map[string][]slackevents.SlackMessage
+	historyObserved      chan struct{}
+	historyOnce          sync.Once
+}
+
+func (c *fakeClient) ListJoinedChannels(context.Context, string) ([]slackapi.Channel, error) {
+	return append([]slackapi.Channel(nil), c.channels...), nil
+}
+
+func (c *fakeClient) ConversationHistory(_ context.Context, _ string, channelID string, _ string) ([]slackevents.SlackMessage, error) {
+	if c.historyObserved != nil {
+		c.historyOnce.Do(func() { close(c.historyObserved) })
+	}
+	return append([]slackevents.SlackMessage(nil), c.history[channelID]...), nil
+}
+
+func (c *fakeClient) ConversationReplies(_ context.Context, _ string, channelID string, rootTS string) ([]slackevents.SlackMessage, error) {
+	return append([]slackevents.SlackMessage(nil), c.replies[channelID+"/"+rootTS]...), nil
 }
 
 func (c *fakeClient) AuthTest(context.Context, string) (slackapi.Identity, error) {
@@ -628,3 +808,20 @@ func (e errFakeSlack) Error() string { return string(e) }
 type mapEnv map[string]string
 
 func (m mapEnv) Getenv(key string) string { return m[key] }
+
+func connectedRunner(historyObserved <-chan struct{}, live slackevents.Event) func(context.Context, socketmode.Runner) error {
+	return func(ctx context.Context, runner socketmode.Runner) error {
+		close(runner.Ready)
+		if live.TS != "" {
+			if err := runner.Emit(ctx, live); err != nil {
+				return err
+			}
+		}
+		select {
+		case <-historyObserved:
+			return nil
+		case <-ctx.Done():
+			return nil
+		}
+	}
+}

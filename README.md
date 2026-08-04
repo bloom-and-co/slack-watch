@@ -1,6 +1,6 @@
 # slack-watch
 
-`slack-watch` は、AI agentがSlackの会話を読み書きするためのmacOS / Linux向けCLIです。現行実装はその読み取り基盤で、実行中の `tail` プロセスがSlack Socket Modeへ接続し、Botから見えるライブメッセージをstdoutへ1行JSONのNDJSONとして出力します。Slackへの書き込みcommandは次の実装段階です。
+`slack-watch` は、AI agentがSlackの会話を読み書きするためのmacOS / Linux向けCLIです。`tail` はBotから見えるライブメッセージに加え、停止中の新規トップレベル投稿と直近threadの返信をprofile別stateから補完し、stdoutへ1行JSONのNDJSONとして出力します。Slackへの書き込みcommandは次の実装段階です。
 
 この最初の実装は小さく保っています。常駐daemonではなく、LLMも呼び出さず、Slack token値をstdout、stderr、SQLite、READMEへ書きません。
 
@@ -8,10 +8,12 @@
 
 実装済み:
 
-- `slack-watch tail --no-state`
+- `slack-watch tail`（SQLite stateによる停止中eventのcatch-up）
+- `slack-watch tail --no-state`（ライブ受信のみ）
+- `slack-watch thread --channel ID_OR_NAME --thread-ts TS`
 - `slack-watch doctor`
 - `slack-watch update`
-- `slack-watch --help`、`doctor --help`、`tail --help`、`update --help`から同じ自己完結したCLI referenceを表示
+- `slack-watch --help`、`doctor --help`、`tail --help`、`thread --help`、`update --help`から同じ自己完結したCLI referenceを表示
 - Slack Socket Modeのライブmessage eventをNDJSONで出力
 - スレッド返信の `ts`, `thread_ts`, `root_ts` 出力
 - Bot自身の投稿をデフォルトで除外
@@ -25,41 +27,31 @@
 
 未実装:
 
-- SQLite stateと停止中eventのcatch-up
-- `slack-watch thread`
 - `slack-watch post`
 - `slack-watch reply`
 - `slack-watch reaction add/remove`
 - 画像やファイルのダウンロード
 - OS daemon / service登録
 
-## threadの進捗確認と現在の制限
+## threadの進捗確認と制限
 
-AI agentが非同期作業の進捗を追う場合、Slack threadは親投稿だけで完結せず、時間を空けて返信が増えるため、単純なライブ監視より難しくなります。現行の`tail --no-state`には次の制限があります。
+AI agentが非同期作業の進捗を追う場合、Slack threadは親投稿だけで完結せず、時間を空けて返信が増えるため、単純なライブ監視より難しくなります。stateful `tail` はこの差分を補完し、`thread` は現在のsnapshotを明示取得します。
 
-- `tail`の起動中にSocket Modeへ届いた新規replyだけをライブeventとして読める
-- `slack-watch thread`や`conversations.replies`によるthread全体のsnapshot取得は未実装
-- `tail`停止中に届いたreplyを再起動後にcatch-upできない
+- 初回のstateful `tail`は過去30日をbaselineとして記録し、既存messageを一括出力しない
+- 2回目以降は停止中の新規トップレベルmessageと、親が起動時点から30日以内のthreadに増えたreplyを時系列順に補完する
+- Socket Modeを先に接続し、catch-up中のlive eventを保留して重複を除いた後に流す
+- `slack-watch thread`は`conversations.replies`から指定threadの現在取得可能な全messageを時系列順に返す
+- 親が30日より古いthreadへの停止中reply、停止中reaction、Slackの保持期間・権限・rate limitで取得不能なmessageは補完できない
+- `--no-state`では停止中eventを一切補完しない
 - message edit/deleteは通常messageとして出力しないため、過去に出力した本文の最新状態を復元できない
 - `--channel`は接続前の可視性確認だけで、live streamをそのchannelだけにfilterしない
 - CLIは「完了」「対応中」などの業務上の進捗状態を推論せず、Slack eventだけを出力する
 
-したがって現行版だけでは、agentが後からthread全体を読み直し、前回停止後の返信を含めて進捗を確定する用途には不足します。Product Briefでは、過去30日以内に作成された親messageを再走査し、SQLiteの`reply_count`と`latest_reply`を比較して新規replyを補完する方針です。
+SQLiteへ保存するのはchannel同期位置、message識別子、`reply_count`、`latest_reply`だけです。message本文、添付本体、private file URL、Slack tokenは保存しません。stdout成功後に配信済みstateを進めるため、異常終了の境界では再出力の可能性がありますが、取得可能なeventの欠落を避けます。consumerからのACKはないためend-to-end exactly-onceではありません。
 
 ## 次のcommand案（未実装）
 
-次は読み取りの欠落を先に解消し、その上で書き込みを追加する2 ticket構成が適切です。
-
-1. thread snapshotと停止中catch-up
-
-   ```sh
-   slack-watch thread --channel C123 --thread-ts 1700000000.000001
-   slack-watch tail
-   ```
-
-   `thread`は`conversations.replies`から現在のthread全体をNDJSONで返し、stateful `tail`は過去30日の親messageについて停止中の新規replyを補完する案です。
-
-2. Slack書き込みcommand
+次はSlack書き込みcommandを追加します。
 
    ```sh
    slack-watch post --channel C123 --text-file -
@@ -68,7 +60,7 @@ AI agentが非同期作業の進捗を追う場合、Slack threadは親投稿だ
    slack-watch reaction remove --channel C123 --ts 1700000000.000001 --name white_check_mark
    ```
 
-   agentから長い本文を安全に渡せるようstdin (`--text-file -`) を主経路にし、成功時は`channel_id`、`ts`、`thread_ts`などをJSONで返す案です。実装時には`chat:write`や`reactions:write`などの追加scopeを別ticketで承認します。
+agentから長い本文を安全に渡せるようstdin (`--text-file -`) を主経路にし、成功時は`channel_id`、`ts`、`thread_ts`などをJSONで返す案です。実装時には`chat:write`や`reactions:write`などの追加scopeを使います。
 
 ## 対応環境
 
@@ -259,7 +251,7 @@ current directoryの `.slack-watch.yaml` へ、commit可能な `tail` defaultを
 tail:
   channel: example-channel
   profile: default
-  no_state: true
+  no_state: false
   include_self: false
 ```
 
@@ -307,27 +299,33 @@ slack-watch doctor
 
 `doctor` はteam ID、Bot user ID、Bot ID、Socket Mode確認結果を出します。token値は出しません。
 
-## ライブメッセージを読む
+## 新着メッセージを読む
 
-基本。Project設定を使わない場合:
+profile別stateで停止中eventを補完してからライブ受信へ移る基本形:
+
+```sh
+slack-watch tail
+```
+
+初回は過去30日の状態だけをbaselineとして保存し、既存messageは出力しません。2回目以降は前回からの差分を`source: "catch_up"`で先に出し、その後`source: "live"`へ移ります。stateはmacOS/Linuxのuser cache directory配下にprofile別SQLite fileとして作られ、mode `0600`を必須とします。
+
+停止中eventを補完せず、ライブ受信だけにする場合:
 
 ```sh
 slack-watch tail --no-state
 ```
 
-現在の実装ではSQLite catch-upが未実装なので、`--no-state` が必須です。
-
 チャンネルが分かっている場合は、Socket Mode接続前に可視性チェックできます。
 
 ```sh
-slack-watch tail --no-state --channel C0123456789
+slack-watch tail --channel C0123456789
 ```
 
 `--channel` にはSlack channel IDまたはチャンネル名を渡せます。
 
 ```sh
-slack-watch tail --no-state --channel example-channel
-slack-watch tail --no-state --channel '#example-channel'
+slack-watch tail --channel example-channel
+slack-watch tail --channel '#example-channel'
 ```
 
 IDらしい値はまずIDとして `conversations.history` で確認します。その確認に失敗した場合、または値がSlack channel IDらしくない場合は、`conversations.list` で名前解決し、解決したchannel IDを再度 `conversations.history` で確認します。Botがそのチャンネルを見えない、または読めない場合は、Socket Mode待機に入る前に非ゼロ終了します。
@@ -335,28 +333,36 @@ IDらしい値はまずIDとして `conversations.history` で確認します。
 Bot自身の投稿も出力する:
 
 ```sh
-slack-watch tail --no-state --include-self --channel C0123456789
+slack-watch tail --include-self --channel C0123456789
 ```
 
 1 eventだけ受け取って終了:
 
 ```sh
-slack-watch tail --no-state --once --channel C0123456789
+slack-watch tail --once --channel C0123456789
 ```
 
 N event受け取って終了:
 
 ```sh
-slack-watch tail --no-state --max-events 2 --channel C0123456789
+slack-watch tail --max-events 2 --channel C0123456789
 ```
 
 profileを分ける:
 
 ```sh
-slack-watch tail --no-state --profile work --channel C0123456789
+slack-watch tail --profile work --channel C0123456789
 ```
 
 同一profileでは、同時に1つの `tail` だけが起動できます。
+
+指定threadの現在取得可能な全messageを読む:
+
+```sh
+slack-watch thread --channel C0123456789 --thread-ts 1700000000.000001
+```
+
+`thread`はBot tokenだけを使い、`source: "thread"`のNDJSONをtimestamp順に出力します。channel名も利用できます。
 
 ## NDJSON出力
 
@@ -377,7 +383,7 @@ stdoutにはNDJSONだけを出します。ログ、警告、エラーはstderr�
 主要フィールド:
 
 - `schema`: NDJSON schema version。現在は `slack-watch.event.v1`。
-- `source`: event source。ライブ受信では `live`。
+- `source`: event source。ライブ受信は `live`、停止中補完は `catch_up`、明示的なthread取得は `thread`。
 - `channel_id`: Slack conversation ID。
 - `ts`: Slack message timestamp。文字列のまま扱います。
 - `thread_ts`: スレッド返信のroot timestamp。トップレベル投稿では省略されます。
@@ -410,7 +416,7 @@ message edit、message delete、join、leaveなど、通常messageではないsu
 | `70` | internal、update、Socket Mode、stdout write error |
 | `73` | 同じprofileの `tail` が既に起動中 |
 | `77` | Slack authentication、permission、channel access error |
-| `78` | 設定不足、安全でない設定file、または未実装のstateful mode |
+| `78` | 設定不足、または安全でない設定file |
 
 ## Release
 

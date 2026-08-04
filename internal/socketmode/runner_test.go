@@ -9,7 +9,44 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+
+	"github.com/bloom-and-co/slack-watch/internal/slackevents"
 )
+
+func TestRunnerSignalsReadyAndEmitsStructuredEvent(t *testing.T) {
+	conn := &fakeConn{reads: []any{Envelope{
+		EnvelopeID: "env-1",
+		Type:       "events_api",
+		Payload: Payload{EventID: "Ev1", TeamID: "T1", Event: EventPayload{
+			Type: "message", Channel: "C1", User: "U1", TS: "1785400000.000100", Text: "hello",
+		}},
+	}}}
+	ready := make(chan struct{})
+	var emitted []slackevents.Event
+	runner := Runner{
+		OpenSocketURL: func(context.Context, string) (string, error) { return "ws://example.test", nil },
+		Dial:          func(context.Context, string) (Conn, error) { return conn, nil },
+		AppToken:      "xapp-test",
+		Ready:         ready,
+		Emit: func(_ context.Context, event slackevents.Event) error {
+			emitted = append(emitted, event)
+			return nil
+		},
+		Err:       io.Discard,
+		MaxEvents: 1,
+	}
+	if err := runner.Run(t.Context()); err != nil {
+		t.Fatalf("Run: %v", err)
+	}
+	select {
+	case <-ready:
+	default:
+		t.Fatal("Ready was not closed after dial")
+	}
+	if len(emitted) != 1 || emitted[0].TS != "1785400000.000100" || emitted[0].EventID != "Ev1" {
+		t.Fatalf("emitted = %#v", emitted)
+	}
+}
 
 func TestRunnerAcksAndOutputsMessage(t *testing.T) {
 	conn := &fakeConn{reads: []any{

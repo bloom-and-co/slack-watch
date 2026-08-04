@@ -3,8 +3,8 @@ priority: 1
 base_branch: default  # Override base branch for start/close (default: use default_branch from config)
 description: "Recover top-level messages and recent-thread replies missed while tail was stopped"
 created_at: "2026-08-04T07:17:31Z"
-started_at: null  # Do not modify manually
-closed_at: null   # Do not modify manually
+started_at: 2026-08-04T08:46:15Z # Do not modify manually
+closed_at: 2026-08-04T13:09:49Z # Do not modify manually
 canceled_at: null # Do not modify manually
 ---
 
