@@ -55,7 +55,7 @@ SQLiteへ保存するのはchannel同期位置、message識別子、`reply_count
 textは `--text` または `--text-file` のちょうど1つを指定します。stdinは `--text-file -` でだけ読みます。
 
 ```sh
-slack-watch post --channel test-masui --text "Build finished"
+slack-watch post --channel example-channel --text "Build finished"
 printf '%s' "Screenshot attached" | slack-watch reply \
   --channel C123 --thread-ts 1700000000.000001 \
   --text-file - --image ./screenshot.png
@@ -63,7 +63,7 @@ slack-watch reaction add --channel C123 --ts 1700000000.000001 --name eyes
 slack-watch reaction remove --channel C123 --ts 1700000000.000001 --name eyes
 ```
 
-`--image` は実contentがPNG、JPEG、GIFの通常fileを1件だけ受け付けます。symlink、directory、空file、対応外contentはSlack APIを呼ぶ前に拒否します。書き込み前には `tail` と同じchannel ID/名前解決と参加確認を行います。
+`--image` は実contentがPNG、JPEG、GIFの通常fileを1件だけ受け付けます。symlink、directory、空file、対応外・壊れたcontentはSlack APIを呼ぶ前に拒否します。検証時にmode `0600`の一時fileへsnapshotし、preflight中に元fileが変更されても検証済みbytesだけをuploadします。書き込み前には `tail` と同じchannel ID/名前解決と参加確認を行います。
 
 成功時はstdoutへJSONを1件出力します。
 
@@ -71,7 +71,7 @@ slack-watch reaction remove --channel C123 --ts 1700000000.000001 --name eyes
 {"ok":true,"operation":"reply","channel_id":"C123","thread_ts":"1700000000.000001","ts":"1700000001.000002","file_id":"F123"}
 ```
 
-失敗時はstdoutを空にし、stderrへJSONを1件出力して非0終了します。画像file作成後にmessage投稿が失敗した場合は `partial:true` と残存する `file_id` を返します。token、入力text、画像内容、local pathは成功・失敗JSONに含めません。
+失敗時はstdoutを空にし、stderrへJSONを1件出力して非0終了します。画像fileが残る場合、Slackが部分成功可能なerrorを返した場合、またはSlack成功後にstdoutへ結果を書けなかった場合は `partial:true` とし、既知の `operation`、`channel_id`、timestamp、reaction名、`file_id` をerror objectへ追加します。token、入力text、画像内容、local pathは成功・失敗JSONに含めません。
 
 ```json
 {"ok":false,"error":{"code":"missing_scope","message":"Slack rejected or could not complete the write operation","partial":false}}

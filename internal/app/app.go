@@ -755,10 +755,11 @@ OUTPUT CONTRACT
 
   Write failures leave stdout empty, write one JSON object to stderr, and exit
   nonzero: {"ok":false,"error":{"code":"...","message":"...","partial":false}}.
-  If private image creation succeeded but message posting failed, partial is
-  true and file_id identifies the remaining Slack file. Tokens, input text,
-  image content, and local image paths are never included in result or error
-  JSON. --help remains human-readable text on stdout.
+  If a private image remains, Slack reports an uncertain provider outcome, or
+  Slack succeeds but stdout cannot accept the result, partial is true. Known
+  operation/channel/timestamp/reaction/file identifiers are then included for
+  recovery and safe retry decisions. Tokens, input text, image content, and
+  local image paths are never included. --help remains text on stdout.
 
   Important fields:
     schema       Always slack-watch.event.v1.
