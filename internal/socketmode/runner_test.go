@@ -6,6 +6,8 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"sync"
+	"sync/atomic"
 	"testing"
 )
 
@@ -122,7 +124,7 @@ func TestRunnerClosesConnectionOnContextCancel(t *testing.T) {
 	if err := <-done; err != nil {
 		t.Fatalf("Run returned error after cancel: %v", err)
 	}
-	if !conn.closed {
+	if !conn.closed.Load() {
 		t.Fatal("connection was not closed after context cancel")
 	}
 }
@@ -165,7 +167,8 @@ func (c *fakeConn) WriteJSON(v any) error {
 func (c *fakeConn) Close() error { return nil }
 
 type blockingConn struct {
-	closed bool
+	closed atomic.Bool
+	once   sync.Once
 	done   chan struct{}
 }
 
@@ -181,9 +184,7 @@ func (c *blockingConn) ReadJSON(any) error {
 func (c *blockingConn) WriteJSON(any) error { return nil }
 
 func (c *blockingConn) Close() error {
-	if !c.closed {
-		c.closed = true
-		close(c.done)
-	}
+	c.closed.Store(true)
+	c.once.Do(func() { close(c.done) })
 	return nil
 }

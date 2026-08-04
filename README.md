@@ -1,6 +1,6 @@
 # slack-watch
 
-`slack-watch` は、ローカル端末でSlackのライブメッセージイベントをNDJSONとして読むためのCLIです。macOS / Linuxで動き、実行中の `tail` プロセスがSlack Socket Modeへ接続して、Botから見えるメッセージをstdoutへ1行JSONで出力します。
+`slack-watch` は、AI agentがSlackの会話を読み書きするためのmacOS / Linux向けCLIです。現行実装はその読み取り基盤で、実行中の `tail` プロセスがSlack Socket Modeへ接続し、Botから見えるライブメッセージをstdoutへ1行JSONのNDJSONとして出力します。Slackへの書き込みcommandは次の実装段階です。
 
 この最初の実装は小さく保っています。常駐daemonではなく、LLMも呼び出さず、Slack token値をstdout、stderr、SQLite、READMEへ書きません。
 
@@ -10,6 +10,8 @@
 
 - `slack-watch tail --no-state`
 - `slack-watch doctor`
+- `slack-watch update`
+- `slack-watch --help`、`doctor --help`、`tail --help`、`update --help`から同じ自己完結したCLI referenceを表示
 - Slack Socket Modeのライブmessage eventをNDJSONで出力
 - スレッド返信の `ts`, `thread_ts`, `root_ts` 出力
 - Bot自身の投稿をデフォルトで除外
@@ -18,6 +20,8 @@
 - 同一profileの `tail` 二重起動防止
 - SIGINTでの正常終了
 - `--channel ID_OR_NAME` によるSocket Mode接続前のチャンネル可視性チェック
+
+`--help`はcoding agentがREADMEを別途読まなくても現在のCLI surfaceを復元できるように、全command/option、Slack App要件、configuration precedenceとsecret file safety、channel preflight、NDJSON contract、filtering、process lock、exit code、実行例、未実装範囲を含みます。help表示ではlocal configを読まずSlack APIも呼びません。
 
 未実装:
 
@@ -28,6 +32,43 @@
 - `slack-watch reaction add/remove`
 - 画像やファイルのダウンロード
 - OS daemon / service登録
+
+## threadの進捗確認と現在の制限
+
+AI agentが非同期作業の進捗を追う場合、Slack threadは親投稿だけで完結せず、時間を空けて返信が増えるため、単純なライブ監視より難しくなります。現行の`tail --no-state`には次の制限があります。
+
+- `tail`の起動中にSocket Modeへ届いた新規replyだけをライブeventとして読める
+- `slack-watch thread`や`conversations.replies`によるthread全体のsnapshot取得は未実装
+- `tail`停止中に届いたreplyを再起動後にcatch-upできない
+- message edit/deleteは通常messageとして出力しないため、過去に出力した本文の最新状態を復元できない
+- `--channel`は接続前の可視性確認だけで、live streamをそのchannelだけにfilterしない
+- CLIは「完了」「対応中」などの業務上の進捗状態を推論せず、Slack eventだけを出力する
+
+したがって現行版だけでは、agentが後からthread全体を読み直し、前回停止後の返信を含めて進捗を確定する用途には不足します。Product Briefでは、過去30日以内に作成された親messageを再走査し、SQLiteの`reply_count`と`latest_reply`を比較して新規replyを補完する方針です。
+
+## 次のcommand案（未実装）
+
+次は読み取りの欠落を先に解消し、その上で書き込みを追加する2 ticket構成が適切です。
+
+1. thread snapshotと停止中catch-up
+
+   ```sh
+   slack-watch thread --channel C123 --thread-ts 1700000000.000001
+   slack-watch tail
+   ```
+
+   `thread`は`conversations.replies`から現在のthread全体をNDJSONで返し、stateful `tail`は過去30日の親messageについて停止中の新規replyを補完する案です。
+
+2. Slack書き込みcommand
+
+   ```sh
+   slack-watch post --channel C123 --text-file -
+   slack-watch reply --channel C123 --thread-ts 1700000000.000001 --text-file -
+   slack-watch reaction add --channel C123 --ts 1700000000.000001 --name white_check_mark
+   slack-watch reaction remove --channel C123 --ts 1700000000.000001 --name white_check_mark
+   ```
+
+   agentから長い本文を安全に渡せるようstdin (`--text-file -`) を主経路にし、成功時は`channel_id`、`ts`、`thread_ts`などをJSONで返す案です。実装時には`chat:write`や`reactions:write`などの追加scopeを別ticketで承認します。
 
 ## 対応環境
 
@@ -43,48 +84,22 @@ WindowsとmacOS Intel (`amd64`) は現在対象外です。macOS binaryのcode s
 
 ## 簡単インストール
 
-認証なしで最新releaseを解決し、installerとrelease assetを同じtagに固定してinstallします。
+認証なしで最新releaseを解決し、installerとrelease assetを同じtagに固定してinstallします。利用者側に `gh` は不要です。
 
-<!-- slack-watch-bootstrap:start -->
 ```sh
 sh -c '
 set -eu
-repository="https://github.com/bloom-and-co/slack-watch"
-SLACK_WATCH_VERSION="${SLACK_WATCH_VERSION:-}"
-if [ -z "$SLACK_WATCH_VERSION" ]; then
-  latest_url="$(curl -fsSL -o /dev/null -w "%{url_effective}" "$repository/releases/latest")"
-  case "$latest_url" in
-    "$repository/releases/tag/"*)
-      SLACK_WATCH_VERSION="${latest_url#"$repository/releases/tag/"}"
-      ;;
-    *)
-      echo "slack-watch bootstrap: failed to resolve latest release" >&2
-      exit 1
-      ;;
-  esac
-fi
-case "$SLACK_WATCH_VERSION" in
-  v[0-9A-Za-z]*) ;;
-  *) echo "slack-watch bootstrap: invalid version: $SLACK_WATCH_VERSION" >&2; exit 1 ;;
-esac
-case "$SLACK_WATCH_VERSION" in
-  *[!A-Za-z0-9._-]*)
-    echo "slack-watch bootstrap: invalid version: $SLACK_WATCH_VERSION" >&2
-    exit 1
-    ;;
-esac
-installer="$(mktemp)"
-cleanup() { rm -f "$installer"; }
-trap cleanup 0
-trap "exit 1" HUP INT TERM
-curl -fsSL -o "$installer" \
-  "https://raw.githubusercontent.com/bloom-and-co/slack-watch/$SLACK_WATCH_VERSION/install.sh"
-SLACK_WATCH_VERSION="$SLACK_WATCH_VERSION" sh "$installer"
+bootstrap="$(mktemp)"
+trap "rm -f \"$bootstrap\"" 0
+curl --proto "=https" --tlsv1.2 -fsSL -o "$bootstrap" \
+  https://slack-watch.aboutme.style
+sh "$bootstrap"
 '
 ```
-<!-- slack-watch-bootstrap:end -->
 
-installerはOS/CPUに合うpublic GitHub Release assetと `checksums.txt` を `curl` で取得します。SHA-256一致を確認した後、既定では `$HOME/.local/bin/slack-watch` へ同一directory内のstaging fileから配置します。
+`curl slack-watch.aboutme.style | sh` というschemeなしの短縮形も動作しますが、最初の取得が平文HTTPになり、pipelineではその `curl` の失敗も確実に伝播できません。上のHTTPS限定・完全取得後実行のcommandを使用してください。
+
+固定URLが返すbootstrapは最新tagを1回だけ解決し、そのtagの `install.sh` を一時fileへ完全取得してから実行します。installerはOS/CPUに合うpublic GitHub Release assetと `checksums.txt` を `curl` で取得します。SHA-256一致を確認した後、既定では `$HOME/.local/bin/slack-watch` へ同一directory内のstaging fileから配置します。
 
 `$HOME/.local/bin` が `PATH` にない場合:
 
@@ -92,23 +107,46 @@ installerはOS/CPUに合うpublic GitHub Release assetと `checksums.txt` を `c
 export PATH="$HOME/.local/bin:$PATH"
 ```
 
-install先を変更する場合は、先に環境変数を設定してから同じinstall commandを実行します。
+install先を変更する場合:
 
 ```sh
 export SLACK_WATCH_INSTALL_DIR="$HOME/bin"
+# 続けて上のinstall commandを実行
 ```
 
-versionを固定する場合も、先に対象tagを設定してから同じinstall commandを実行します。未指定なら最新releaseを使います。
+versionを固定する場合。未指定なら最新releaseを使います。
 
 ```sh
 export SLACK_WATCH_VERSION=v0.1.0
+# 続けて上のinstall commandを実行
 ```
 
-installerは一時fileへ完全取得できた場合だけ実行されます。未対応platform、latest解決失敗、installerまたはrelease assetの取得失敗、checksum不一致ではinstallせず非ゼロ終了します。取得結果をshellへ直接pipeしません。
+固定URLのbootstrap自体と、bootstrapがGitHubから取得するinstallerの両方を一時fileへ完全取得してから実行します。未対応platform、latest解決失敗、installerまたはrelease assetの取得失敗、checksum不一致ではinstallせず非ゼロ終了します。
+
+## Update
+
+`update` commandを持つreleaseを一度installした後は、現在実行中のbinaryを次で更新できます。
+
+```sh
+slack-watch update
+```
+
+`update`は`https://slack-watch.aboutme.style`をHTTPS限定の`curl`でmode `0600`の一時fileへ完全取得し、成功・非空・同一通常fileであることを確認してから`sh`で実行します。network responseを直接shellへpipeしません。Slack credentialや`.env`、`.slack-watch.yaml`は読みません。
+
+child processへ渡すenvironmentは、PATH/HOME/TMP、locale、proxy/certificate、および`SLACK_WATCH_INSTALL_DIR`と`SLACK_WATCH_VERSION`に限定します。`SLACK_APP_TOKEN`、`SLACK_BOT_TOKEN`、その他の無関係なsecret環境変数は`curl`やdownloadしたbootstrapへ渡しません。
+
+既定の更新先はsymlink解決後の現在のbinaryと同じdirectoryです。明示的なinstall先とversionはinstallerと同じ環境変数で指定できます。
+
+```sh
+SLACK_WATCH_INSTALL_DIR="$HOME/bin" slack-watch update
+SLACK_WATCH_VERSION=v1.2.3 slack-watch update
+```
+
+downloadまたはinstallerが失敗した場合はchild processの診断をstderrへ残し、exit code `70`で終了して一時fileを削除します。公開済み`v0.1.0`は`update` commandより前のreleaseなので、最初のupdate対応releaseだけは「簡単インストール」の外部commandで導入する必要があります。
 
 ## 必要なもの
 
-- `curl`、`tar`、`sha256sum`または`shasum`（releaseからinstallする場合）
+- `curl`、`sh`、`tar`、`sha256sum`または`shasum`（releaseからinstall/updateする場合）
 - Slack workspaceへinstall済みのCustom App
 - Socket Mode有効化
 - `SLACK_APP_TOKEN` に入れるapp-level token
@@ -148,26 +186,87 @@ public/privateともBotが対象channelに参加している必要がありま�
 /invite @your-bot-name
 ```
 
-## 環境変数
+## Slack credential
+
+credentialは次の優先順位で読みます。
+
+1. 実行時のprocess environment
+2. OSのuser config directoryにある `slack-watch/config.yaml`
+3. current directoryの `.env`
+
+process environmentを使う場合:
 
 ```sh
 export SLACK_APP_TOKEN='xapp-...'
 export SLACK_BOT_TOKEN='xoxb-...'
 ```
 
-ローカル開発では、gitignoreされた `.env` を使うと便利です。
+個人用YAMLのpath:
+
+- macOS: `$HOME/Library/Application Support/slack-watch/config.yaml`
+- Linux: `${XDG_CONFIG_HOME:-$HOME/.config}/slack-watch/config.yaml`
+
+個人用YAMLの例:
+
+```yaml
+credentials:
+  app_token: xapp-...
+  bot_token: xoxb-...
+```
+
+このfileはcredentialを含むためcommitしません。directoryは本人だけがアクセスできるようにし、file permissionを厳密に `0600` にしてください。
+
+```sh
+chmod 600 "$HOME/Library/Application Support/slack-watch/config.yaml" # macOS
+chmod 600 "${XDG_CONFIG_HOME:-$HOME/.config}/slack-watch/config.yaml"  # Linux
+```
+
+current directoryの `.env` も自動で読みます。
 
 ```sh
 SLACK_APP_TOKEN=xapp-...
 SLACK_BOT_TOKEN=xoxb-...
 ```
 
-読み込み例:
+`.env`はshellとして実行せず、上の2変数だけを内部で読みます。process environmentへexportしません。permissionは厳密に `0600` が必要です。
 
 ```sh
-set -a
-. ./.env
-set +a
+chmod 600 .env
+```
+
+`.env`または個人用`config.yaml`がGit worktree内にある場合、次も必須です。
+
+- Gitにtrackされていない
+- repository内のtrack済み `.gitignore` ruleでignoreされている
+
+current directoryの `.env` を使う設定例:
+
+```sh
+printf '\n.env\n' >> .gitignore
+git add .gitignore
+chmod 600 .env
+```
+
+既にcredential fileをGitへ追加したことがある場合は、ignore追加だけでは不十分です。tokenをrotateし、Git historyからsecretを除去してください。安全性を検証できないfile、symlink、`0600`以外のfile、trackedまたはunignoredなfileは、Slack APIへ接続する前にexit code `78`で拒否します。token値はerrorへ表示しません。
+
+YAMLや`.env`は暗号化secret storeではありません。同じOS userの権限で動くprocessから読める可能性があります。macOS KeychainとLinux Secret Serviceは現在未対応です。
+
+## Project設定
+
+current directoryの `.slack-watch.yaml` へ、commit可能な `tail` defaultを書けます。credential fieldは許可されません。
+
+```yaml
+tail:
+  channel: example-channel
+  profile: default
+  no_state: true
+  include_self: false
+```
+
+CLI flagはYAMLより優先されます。unknown field、credential field、不正なYAMLはSlack接続前にexit code `78`となります。上の設定があれば、通常起動は次だけです。
+
+```sh
+slack-watch tail
 ```
 
 ## Source build
@@ -210,7 +309,7 @@ slack-watch doctor
 
 ## ライブメッセージを読む
 
-基本:
+基本。Project設定を使わない場合:
 
 ```sh
 slack-watch tail --no-state
@@ -308,10 +407,10 @@ message edit、message delete、join、leaveなど、通常messageではないsu
 | ---: | --- |
 | `0` | success |
 | `2` | CLI usage error |
-| `70` | internal error |
+| `70` | internal、update、Socket Mode、stdout write error |
 | `73` | 同じprofileの `tail` が既に起動中 |
 | `77` | Slack authentication、permission、channel access error |
-| `78` | 設定不足または未実装のstateful mode |
+| `78` | 設定不足、安全でない設定file、または未実装のstateful mode |
 
 ## Release
 

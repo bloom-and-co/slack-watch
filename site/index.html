@@ -1,0 +1,63 @@
+#!/bin/sh
+{
+set -eu
+
+repository="https://github.com/bloom-and-co/slack-watch"
+installer=""
+
+fail() {
+  printf 'slack-watch bootstrap: %s\n' "$*" >&2
+  exit 1
+}
+
+cleanup() {
+  if [ -n "$installer" ]; then
+    rm -f "$installer"
+  fi
+}
+
+trap cleanup 0
+trap 'exit 1' HUP INT TERM
+
+command -v curl >/dev/null 2>&1 || fail "curl is required"
+
+version="${SLACK_WATCH_VERSION:-}"
+if [ -z "$version" ]; then
+  latest_url="$(curl -fsSL -o /dev/null -w '%{url_effective}' \
+    "$repository/releases/latest")" ||
+    fail "failed to resolve the latest release"
+  case "$latest_url" in
+    "$repository/releases/tag/"*)
+      version="${latest_url#"$repository/releases/tag/"}"
+      ;;
+    *)
+      fail "failed to resolve the latest release"
+      ;;
+  esac
+fi
+
+case "$version" in
+  v[0-9A-Za-z]*)
+    ;;
+  *)
+    fail "invalid version: $version"
+    ;;
+esac
+case "$version" in
+  *[!A-Za-z0-9._-]*)
+    fail "invalid version: $version"
+    ;;
+esac
+
+installer="$(mktemp "${TMPDIR:-/tmp}/slack-watch-bootstrap.XXXXXX")" ||
+  fail "failed to create temporary file"
+if ! curl -fsSL -o "$installer" \
+  "https://raw.githubusercontent.com/bloom-and-co/slack-watch/$version/install.sh"; then
+  rm -f "$installer"
+  installer=""
+  fail "failed to download installer for $version"
+fi
+[ -s "$installer" ] || fail "downloaded installer for $version is empty"
+
+SLACK_WATCH_VERSION="$version" sh "$installer"
+}

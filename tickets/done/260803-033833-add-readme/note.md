@@ -13,6 +13,35 @@
 - 2026-08-03 user explicitly authorized deleting reachable history and force-overwriting refs. Ticket scope reopened to sanitize all public refs/history, replace personal commit email with a GitHub no-reply address, switch the installer to an unauthenticated public `curl` path, reissue `v0.1.0`, independently re-audit, and then make the repository public.
 - Before destructive work, all local heads, remote-tracking refs, and `v0.1.0` were saved to a mode-0600 bundle outside the repository at `../backups/slack-watch-pre-public-20260803.bundle`; `git bundle verify` passed.
 
+## Scope change: fixed installer URL on Hangar Sites
+
+- 2026-08-04 user requested `curl slack-watch.aboutme.style | sh`, asked that the install path remain independent of `gh`, and approved the proposed AC by instructing implementation to proceed.
+- The hosted file is a thin POSIX shell bootstrap only. It resolves the latest stable GitHub Release tag once, downloads that tag's `install.sh` completely, and delegates platform mapping, checksum verification, staging, and atomic replacement to the existing installer.
+- The approved production surface is Hangar Sites subdomain `slack-watch`, access mode `public`, with custom expiry `2099-12-31`.
+- This scope reopens `PDH-implement` and invalidates the previous final review/verify evidence only where the hosted bootstrap, README, tests, deployment, and public install journey are affected. AC 1-12 evidence remains unchanged unless the new diff modifies it.
+
+## Scope change: automatic local configuration
+
+- 2026-08-04 user requested automatic `.env` loading and proposed `.slack-watch.yaml`, then required permission `0600` and a Git ignore guard for secret files inside a worktree.
+- The user approved the concrete split: OS user config and `.env` may contain credentials; project `.slack-watch.yaml` is commit-safe and rejects credentials; process environment wins; file values are not exported; CLI flags win over YAML defaults.
+- Secret-bearing files must be regular files with exact mode `0600`. Inside Git, they must be untracked and matched by a rule from a tracked repository `.gitignore`; unverifiable safety fails closed before Slack API use.
+- This reopens `PDH-implement` and invalidates the prior final review/verify/human-review evidence for configuration startup, README setup, tests, and the local `doctor`/`tail` journey. Installer/public migration evidence is unaffected.
+- YAML parsing will use the maintained official YAML organization module `go.yaml.in/yaml/v3` with known-field validation. Version `v3.0.5` is stable; v4 remains release-candidate as of implementation.
+
+## Scope change: self-contained agent-readable help
+
+- 2026-08-04 user requested that an agent can read `--help` and understand every current feature.
+- AC 23 makes the observable boundary explicit: all three help entrypoints are config/API-free and identical; the text covers commands/options, config precedence and safety, channel preflight, NDJSON/filtering, locking, exit codes, examples, and unimplemented scope.
+- This reopens `PDH-implement` only for help text, its tests, and synchronized docs. AC 1-22 evidence remains applicable unless the help diff regresses it.
+
+## Scope change: self-update command
+
+- 2026-08-04 user requested `slack-watch update` to execute the previously documented guarded installer journey and explicitly approved AC 24.
+- The command downloads `https://slack-watch.aboutme.style` with HTTPS-only `curl` arguments to a temporary file, then invokes `sh` only after a complete successful fetch. It does not construct or execute a shell pipeline.
+- Unless `SLACK_WATCH_INSTALL_DIR` is already set, the current executable's symlink-resolved directory becomes the install target. `SLACK_WATCH_VERSION` remains an optional caller override.
+- The update path bypasses local Slack configuration and all Slack API setup. Child stdout/stderr remain visible; download or installer failure maps to exit `70`; temporary files are removed.
+- This reopens `PDH-implement` for the CLI surface, updater boundary, permanent tests, help, README, and technical reference. AC 1-23 evidence remains applicable unless this diff regresses it. The public `v0.1.0` still cannot initiate an update because it predates the command.
+
 ## PDH-ticket-review. Ticket contract check
 <!-- 実装前に ticket の契約を確認する。
      Why が product-brief.md に接続しているか、AC が観察可能か、
@@ -115,6 +144,18 @@
 - Full rewritten-history scan found zero matches for the blocked workspace-specific categories and the former personal email. All reachable author/committer metadata and the annotated tagger metadata use the GitHub no-reply address.
 - `git fsck --full --no-reflogs --unreachable` reported no unreachable object after rewrite. No `refs/original` or remote-tracking ref survived the rewrite.
 
+### Self-update implementation and verification
+
+- TDD RED: focused app/updater tests failed before `update` dispatch, guarded download, install-target resolution, and failure mapping existed.
+- `0637492` added the config/API-free `update` command. It downloads the fixed HTTPS bootstrap to a mode-`0600` temporary regular file, verifies the downloaded descriptor, then runs `sh`; failures retain child stderr, map to exit `70`, and clean up.
+- The default install directory is derived from the symlink-resolved running executable. Explicit `SLACK_WATCH_INSTALL_DIR` and `SLACK_WATCH_VERSION` values remain authoritative.
+- `fdf20d0` synchronized README, complete agent-readable help, technical reference, and permanent tests. Help now exposes `update` through every accepted help entrypoint without reading an unsafe local config or contacting Slack.
+- Independent review found one Major security issue: the updater inherited the complete parent environment, including Slack tokens and unrelated secrets, into `curl` and the hosted installer. `a4a0950` replaced inheritance with an allowlist for execution, locale, proxy, certificate, and the two documented installer variables. Dummy token/unrelated-secret regression tests confirm they are absent from both child processes.
+- `99d6bec` made the existing blocking connection test fake race-safe after full `-race` verification exposed a test-only unsynchronized close flag. No production behavior changed.
+- Real hosted update passed three journeys: explicit isolated destination, default self-replacement beside a symlink-resolved executable, and a parent environment containing dummy Slack tokens/unrelated secret. Each installed public `v0.1.0` as a mode-`0755` Mach-O arm64 binary without exposing the parent secrets.
+- Latest verification at implementation SHA `99d6bec`: focused update tests pass; complete help has 13 byte-identical forms, 235 lines / 9,822 bytes, SHA-256 `4d569785ada82ba6fb681d27518cacf0d7f03bb6fba78a375c4ba9839e433880`; `scripts/test-all.sh` reports `Passed: 6 / 6`; ticket-local checks report fast `3`, hosted `9`, distribution contract `52`; `go test -race -count=1 ./...` and `go vet ./...` pass.
+- The Product Brief already contained catch-up/thread/write intent, but concrete backlog tickets were missing. `e7d61ed` adds priority-1 `260804-071731-recover-new-slack-history` for both stopped-period top-level messages and recent-thread replies, plus `260804-071731-add-slack-write-commands` for post/reply/image/reaction operations.
+
 ## PDH-review. 品質検証結果
 <!-- PDH-review-1 / PDH-review-2 のように attempt ごとに記録する。
      独立 reviewer（1 人以上。構成と model は CLAUDE.md「チーム構成・モデル設定」）の
@@ -186,6 +227,84 @@ This attempt predates the approved release/install scope expansion and is not ev
 - Independent final public audit: `PUBLIC-SAFE`, blocker `0`. A fresh clone scanned 33 commits and 108 unique blobs; old object prefixes, old pull refs, workspace-specific values, personal email, credential/key material, and tracked `.env` each had zero matches.
 - Non-blocking audit recommendation: retain automated secret scanning and repeat reachable-history auditing before future visibility or release migrations.
 
+### Hosted installer implementation
+
+- TDD RED: the new permanent hosted-bootstrap suite failed because `site/index.html` did not exist. After the first implementation it passed `6` cases.
+- `5c05e71` added the tracked Hangar Sites payload, permanent hosted-bootstrap tests, and the full-suite entry. The bootstrap resolves latest once, pins the installer to that tag, and never invokes `gh`.
+- Ticket-local RED then failed on the missing fixed URL. `84779ae` replaced the duplicated README bootstrap with the fixed Hangar Sites URL, documented version/install-directory propagation, and synchronized the technical reference.
+- Independent security review found that the scheme-less shortcut uses plaintext HTTP and that piping the first fetch directly to `sh` cannot reliably propagate a fetch failure. It also requested empty-installer, child-exit, cleanup, and truncated-bootstrap coverage.
+- `5448759` made the documented primary path HTTPS-only and fetch-then-execute, wrapped the hosted payload in one compound command so a truncated response cannot execute, rejects an empty installer, and expanded the permanent suite to `9` cases. The scheme-less shortcut remains functional only because AC 13 explicitly requires it; README marks it non-recommended.
+- Focused verification: `hosted bootstrap: 9 passed`; ticket-local `fast-checks: 3 checks passed`, `distribution contract checks: 35 passed`.
+- Full suite with the workspace Go SDK on `PATH`: installer `9 passed`, hosted bootstrap `9 passed`, release build `3 archives passed`, all Go packages passed, and `Passed: 6 / 6`. An initial run without Go on `PATH` correctly failed the release-build and toolchain-presence gates; rerunning with the available SDK resolved that environment setup failure.
+
+### Hangar Sites production evidence
+
+- The existing site list had no `slack-watch` subdomain. A new site was created as `internal`, then renamed to `slack-watch`, loaded with exactly one `index.html`, verified, and only then changed to `public`.
+- Production metadata: `https://slack-watch.aboutme.style/`, access mode `public`, expiry `2099-12-31T14:59:59.000Z`, one file, `1389` bytes.
+- Local, Hangar MCP, anonymous HTTPS, and anonymous HTTP content all matched SHA-256 `06255a5b99d53e00363a0eb78d3aaf6ed5ff0549e8eb9091c7b8b908745fa9d0`. HTTPS returned `200`, `Content-Type: text/plain; charset=utf-8`, and `Cache-Control: private, no-store`.
+- Under an empty environment, three production journeys installed the public `v0.1.0` macOS arm64 release: the guarded HTTPS README path, the AC 13 scheme-less shortcut, and the guarded path with `SLACK_WATCH_VERSION=v0.1.0`. All installed binaries were mode `0755`, identified as Mach-O 64-bit arm64, printed usage, emitted no startup stderr, and exited `0`.
+- Review follow-up: GitHub reports the current release as mutable. Enabling immutable releases would harden tag/assets against maintainer replacement, but changes a shared repository setting and is outside the approved AC; it is retained as an explicit follow-up for human review.
+
+### Hosted installer final review and verification (implementation SHA `ff6eef3`)
+
+- Cross-model security review found no remaining Critical or Major finding in the hosted bootstrap, README path, or permanent tests. It confirmed that the earlier fetch-status, partial-response, empty-installer, cleanup, child-status, and truncation findings are resolved.
+- Two independent QA attempts did not complete their requested command set and are not counted as verification evidence. The second attempt confirmed only a clean fresh clone at exact SHA `ff6eef3` before it was interrupted (`0/3` requested command groups run).
+- Per the PDH fallback for an unavailable review wing, the final gate uses the completed cross-model review plus Director direct read and execution. Director verification covered all AC 13-17 paths, the unchanged AC 1-12 surface, production metadata/content hash, anonymous latest/fixed-version installs, binary startup, and the permanent test suites.
+- No Critical or Major finding remains. Follow-up only: the exact scheme-less AC 13 shortcut is weaker than the README's recommended guarded HTTPS path; it remains available because the user explicitly requested that spelling. GitHub release immutability is also a separate repository-hardening follow-up.
+- Verification limitation: `shellcheck` is unavailable in this environment. POSIX syntax, focused failure-path tests, the full suite, and real production installs passed.
+
+### Automatic configuration implementation and verification
+
+- TDD RED: focused Go tests failed because `internal/settings` and `LoadSettings` did not exist. Later review regressions were also reproduced before fixes: subcommand help invoked the loader, symlink-ancestor/pathspec tests failed, descriptor identity validation was absent, and pre-open metadata validation was absent.
+- `ada97e1` added strict `.env`, OS user YAML, and project YAML loading; process-environment precedence; internal-only credential values; mode/Git safety checks; and app integration.
+- `33407c7` documented credential paths, precedence, mode `0600`, tracked `.gitignore` requirements, remediation, project YAML defaults, and the lack of encrypted secret storage. It synchronized CLI help, technical reference, and the ticket-local contract.
+- `47e2d4e` resolved all adopted review findings: subcommand help bypasses config/API use; symlinked ancestors are canonicalized; secret reads stay on the validated descriptor; Git probes use literal pathspecs; user config accepts credentials only; non-regular files are rejected before open.
+- YAML parsing uses the official YAML organization module `go.yaml.in/yaml/v3` at stable version `v3.0.5`, with known-field validation.
+- Final full suite: fast-checks `3`, installer `9`, hosted bootstrap `9`, release build `3 archives`, Go test and Go build all passed; summary `Passed: 6 / 6`.
+- `go test -race -count=1 ./...`: every Go package passed. `go vet ./...`: pass with no output. Ticket-local: fast-checks `3`, hosted bootstrap `9`, distribution contract `43`.
+- Independent AC verifier: AC 18-22 all `VERIFIED`; focused app/settings tests had `25` leaf cases passed, `0` failed, `0` skipped. No regression to AC 1-17 was observed.
+- Real CLI verification: mode `0644` `.env` failed before Slack with exit `78`; the existing ignored/untracked `.env` was changed to mode `0600`; with both token variables removed from the process environment, `slack-watch doctor` loaded the file automatically, returned valid success JSON, emitted no stderr/token value, and confirmed Socket Mode. `doctor --help` and `tail --help` also succeeded without loading an intentionally unsafe file.
+
+### Findings (PDH-review config scope)
+
+| # | Sev | Finding | Decision | Result |
+|---|---|---|---|---|
+| 1 | Major | `doctor --help` / `tail --help` could load config or call Slack | Adopted | Fixed in `47e2d4e`; exit `0`, loader/API calls `0`. |
+| 2 | Major | Symlinked ancestor could hide a Git worktree | Adopted | Fixed in `47e2d4e`; canonical-path regression test passes. |
+| 3 | Major | Validation/read pathname reopen allowed file replacement race | Adopted | Fixed in `47e2d4e`; pre/post metadata and `os.SameFile`, then same-descriptor read. |
+| 4 | Major | Git `.gitignore` source probe treated legal filename characters as pathspec | Adopted | Fixed in `47e2d4e`; literal pathspec and `star*dir` regression test pass. |
+| 5 | Minor | User config accepted an undocumented tail-default layer | Adopted | Fixed in `47e2d4e`; user config now accepts credentials only. |
+| 6 | Major | Symlink to FIFO could block because type rejection happened after open | Adopted | Fixed in `47e2d4e`; pre-open regular-file/mode validation confirmed by re-review. |
+
+- Finding-limited independent re-review: original findings `5 RESOLVED / 0 UNRESOLVED`; fix regression `1 RESOLVED`; no directly caused regression remains. Unfixed configuration finding count: follow-up `0`, rejected `0`.
+
+### Complete CLI help implementation and verification (SHA `200774a`)
+
+- TDD RED: the expanded `TestHelpMentionsCommands` failed on the old short help because the required `SYNOPSIS` and contract sections were absent. The profile-validation regression test later failed because invalid `--profile` names and their exit path were not documented.
+- `1122917` replaced the short usage text with a self-contained 202-line CLI reference and permanent tests for section content, all accepted help forms, byte-identical output, and configuration/API bypass.
+- `200774a` fixed the adopted review finding by documenting invalid profile names and lock/profile exit `70` behavior.
+- Runtime verification used a real binary in a directory containing an intentionally unsafe mode-`0644` dummy `.env`: no arguments plus `-h`, `--help`, `help`, and all doctor/tail variants produced 10 byte-identical outputs, 10 empty stderr files, and exit `0`. Output was 202 lines / 8,182 bytes with SHA-256 `3c82e02e558b83b34c3c3aa8f081e3221c384f07e6631cf23067a438a9009a6b`.
+- Latest full suite: fast-checks `3`, installer `9`, hosted bootstrap `9`, release build `3 archives`, all Go packages, and Go build passed; summary `Passed: 6 / 6`. `go test -race -count=1 ./...` passed all Go packages, `go vet ./...` passed, and ticket-local reported distribution contract `45`.
+- Two initial independent reviewer attempts did not return a result and are not counted as evidence. A different-model independent reviewer then reviewed SHA `1122917`, found the profile documentation omission, and marked AC23 not verified. After `200774a`, the same reviewer returned `RESOLVED` and found no Critical/Major regression in the fix delta.
+
+### Findings (PDH-review help scope)
+
+| # | 観点 | Sev | 要旨 | 判定 | 理由 |
+|---|---|---|---|---|---|
+| 1 | doc sweep / error boundary | Minor | `--profile`の無効値制約と、そのlock/profile errorがexit `70`になることがhelpにない | 採用 | AC23の全option・exit code自己完結性に直結するため`200774a`で修正し、同reviewerが`RESOLVED`を確認。 |
+
+- Unfixed help-scope finding count: follow-up `0`, rejected `0`.
+
+### Findings (PDH-review self-update scope)
+
+| # | 観点 | Sev | 要旨 | 判定 | 理由 |
+|---|---|---|---|---|---|
+| 1 | secret boundary | Major | updater childが親processの全環境を継承し、Slack tokenや無関係なsecretを`curl`/bootstrapへ渡す | 採用・解消 | `a4a0950`で必要変数だけのallowlistへ変更。finding限定の同reviewerが`RESOLVED`、AC reviewerもAC24 `VERIFIED`を確認。 |
+
+- Two independent reviewers examined the implementation at `fdf20d0`: the AC reviewer verified AC 24, and the end-to-end reviewer reported the environment-forwarding Major above.
+- After `a4a0950`, the finding-limited end-to-end review reported `RESOLVED` with no directly introduced Critical/Major regression. The AC reviewer rechecked the fix delta and retained `VERIFIED` with no Critical/Major finding.
+- Unfixed self-update finding count: follow-up `0`, rejected `0`.
+
 ## PDH-verify. プロセスチェックリスト
 PDH-verify 完了検証時にチェックする。
 - [x] PDH-ticket-review: Why が product-brief.md に接続し、AC が観察可能で、ユーザ承認済み
@@ -193,11 +312,11 @@ PDH-verify 完了検証時にチェックする。
 - [x] PDH-review: Directorが採用したCritical/Majorが解消し、非採用findingの分類根拠を記録
 - [x] PDH-implement: implementor が論理単位ごとに commit し、mega-commit にしていない
 - [x] PDH-implement: `scripts/test-all.sh` 全スイートパス確認済み
-- [x] PDH-implement: 外部 provider 経由 path は実 API 200 確認済み (deferred の場合は明示記録)
+- [x] PDH-implement: 外部 provider 経由 path は実 API 200確認済み（Hangar bootstrap、public GitHub release、実Slack doctor）
 - [x] PDH-implement: ticket の AC / Architectural Invariants / out-of-scope が implementor によって書き換えられていない
-- [x] PDH-verify: AC 裏取り Agent が各 AC の実質達成を verify 済み
-- [x] PDH-verify: Surface Observer 観察済み (純 backend ticket では skip 可、判断を 1 行記録)
-- [x] PDH-verify: ドキュメント更新の要否を確認済み（必要なら `.agents/skills/pdh-update/SKILL.md` or `.claude/skills/pdh-update/SKILL.md`）
+- [x] PDH-verify: AC 1-12 は独立 Agent、AC 13-17 は cross-model review と Director direct verification、AC 18-22 は独立 AC verifier と実CLI、AC 23はdifferent-model reviewと実binary、AC 24は独立reviewと実update journeyで実質達成を確認済み
+- [x] PDH-verify: Surface ObserverはCLI/backend ticketのためskip。実binaryのhelp/config/update journeyでobservable surfaceを確認済み
+- [x] PDH-verify: README、complete help、technical-reference、ticket-local contractをself-updateに合わせて更新済み
 - [x] PDH-verify: technical-reference.md 突合済み（下の「Technical reference 更新」欄に記録）
 - [x] PDH-human-review: ユーザに差分・検証結果・確認手順を提示し、人間レビューを依頼済み
 - [ ] PDH-human-review: ユーザが確認手順を実施し、クローズを明示承認した
@@ -210,14 +329,21 @@ PDH-verify 完了検証時にチェックする。
 - Expanded scopeでは`technical-reference.md`を更新し、installer、release builder、CI/release workflows、supported assets、authenticated tag-pinned bootstrap、checksum/atomic replace contractを現在形として記録した。
 - Final verify fixはREADMEの既存Slack App設定を具体化したdocs/test変更であり、distribution architectureは変わらないためtechnical referenceの追加変更は不要。
 - Public migrationで`technical-reference.md`を再更新し、installer/bootstrapの取得経路を認証済み`gh`からpublic `curl`へ同期した。checksum/atomic replace contractは不変。
+- Hosted installer追加に合わせて`technical-reference.md`を再更新し、Hangar Sitesの固定URL、latestの1回解決、tag固定installer取得、`gh`非依存、および推奨HTTPS fetch-then-execute経路を同期した。
+- Automatic configuration追加に合わせて`technical-reference.md`を再更新し、`internal/settings`、credential source/precedence、project defaults、strict YAML、mode `0600`、tracked `.gitignore`、pre-Slack exit `78`を同期した。
+- Complete CLI help追加に合わせて`technical-reference.md`を再更新し、config/API-freeなhelp path、同一help entrypoint、およびagent向け自己完結contractのpermanent testを同期した。
+- Self-update追加に合わせて`technical-reference.md`を再更新し、固定HTTPS bootstrap、complete-download-before-execute、symlink-resolved default install先、明示override、child環境allowlist、exit `70`、cleanup契約を同期した。
 
 ## PDH-human-review. 人間レビュー
 <!-- agent は PDH-verify まで自動で進め、この stage で人間レビューを依頼する。
      ユーザの明示承認なしに PDH-close へ進まない。
      途中で疑問・判断不能・blocker・完了見込みなしが出た場合は、この stage まで待たずユーザに確認する。 -->
 
-- Human review requested after AC `12/12`, final QA `PASS`, independent `PUBLIC-SAFE` audit, public `v0.1.0` publication, real `main` CI, and actual unauthenticated macOS arm64 release install confirmation.
-- User check: open the public README, run its guarded curl-based one-command install without GitHub login, then run `slack-watch`. Run `slack-watch doctor` after setting the two Slack token environment variables.
+- Human review requested after AC `24/24`, completed independent AC/security/help/update review, Director direct production/config/help/update verification, independent `PUBLIC-SAFE` audit, public `v0.1.0` publication, and real Slack `doctor` via automatic `.env` loading.
+- User check for this scope: ensure `.env` is ignored/untracked and mode `0600`, remove the two token variables from the shell environment, then run `slack-watch doctor`. Add a credential-free `.slack-watch.yaml` and run `slack-watch tail` to observe YAML defaults.
+- Help check for this scope: run `slack-watch --help`, `slack-watch doctor --help`, and `slack-watch tail --help`; each should print the same complete reference without requiring credentials. The currently published `v0.1.0` predates this help, so this check applies to a source build until the approved next release is published.
+- Update check for this scope: build the current source once, place the binary in an isolated directory, and run `slack-watch update`. It should invoke the hosted installer without reading Slack config, install beside that binary by default, preserve installer output, and show `v0.1.0` until a newer release is published.
+- Roadmap check: TODO `260804-071731-recover-new-slack-history` owns stopped-period top-level messages plus recent-thread replies and explicit thread retrieval. TODO `260804-071731-add-slack-write-commands` owns post/reply/image/reaction operations. TODO `260804-073943-download-slack-files` owns explicit file-ID-based image/file download. None has been started or AC-approved yet.
 - Remaining close gate: explicit user approval. Do not run `ticket.sh close` before approval.
 
 ## Discoveries
@@ -231,12 +357,17 @@ PDH-verify 完了検証時にチェックする。
 - Superseded: before tag publication, GitHub Actions and AC 10 were externally unverified. Release run `30785750200` and the actual macOS arm64 release install now provide that evidence.
 - GitHub Actions run `30785479719`, job `91598106060`, exposed a platform-dependent `file(1)` output order: Ubuntu reports the Darwin binary as `Mach-O 64-bit` and `arm64` in a different order from macOS. Binary format and architecture remain independent required facts.
 - During final local verification, iCloud evicted the repo and workspace Go SDK into dataless placeholders, producing kernel I/O waits. Hydrating/copying the repo outside iCloud and freshly extracting the Go SDK resolved the environment issue; both local and GitHub-hosted suites passed afterward.
+- Full race verification exposed an unsynchronized `closed` flag only in the app test's blocking connection fake. `99d6bec` replaced it with atomic/once synchronization; repeated focused race runs and the full race suite pass, with no production code change.
+- The discussion of stopped-period history and Slack write commands had reached Product Brief and README but had not been converted into TODO ticket directories. `e7d61ed` corrects that process omission with two concrete backlog tickets; the later explicit file-download request is tracked by `260804-073943-download-slack-files`.
+- After the backlog/PDH-only edits, ticket-local verification passed again: fast `3`, hosted bootstrap `9`, distribution contract `52`. A fresh full-suite attempt passed all three shell groups but first found no Go on PATH; the discovered temporary SDK lacked its standard library, while the workspace SDK blocked in an iCloud hydration wait even on `go version` and was terminated after more than five minutes. The latest code-bearing SHA `99d6bec` already has green full-suite, race, and vet evidence above; no source or test code changed after it.
 
 ## Open Questions
 <!-- 実装中の可逆な迷いと採用した default 値を検出時点で append する
      （運用は pdh-coding「Open Questions protocol」が正）。 -->
 
+- Current public latest release `v0.1.0` predates AC 18-24. Publishing the implemented behavior through the fixed installer requires a new `v0.1.1` tag/release after close; explicit user approval is pending. Because `v0.1.0` has no `update` command, the first transition to `v0.1.1` must still use the documented external installer.
+
 ## Resume Point
 <!-- 中断時の最終 commit・理由・再開手順を記録する（pdh-coding「中断手順」が正）。 -->
 
-- Resume at PDH-human-review. Public repository, release, CI, QA, and public-safety audit are green. Confirm the final documentation-only record is pushed and wait for explicit user close approval.
+- Resume at PDH-human-review on implementation SHA `99d6bec` plus subsequent backlog planning commits. AC is `24/24`, all adopted Critical/Major findings are resolved, and local/real-provider verification is green. Await explicit user approval before close; publishing AC 18-24 requires a separately approved `v0.1.1` release after close.

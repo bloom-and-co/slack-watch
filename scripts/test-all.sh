@@ -99,6 +99,7 @@ fi
 # by default as the first stage; everything below is a commented-out example.
 run "fast-checks" bash scripts/fast-checks.sh
 run "installer" bash scripts/tests/test-installer.sh
+run "hosted bootstrap" bash scripts/tests/test-hosted-bootstrap.sh
 run "release build" bash scripts/tests/test-release-build.sh
 
 if [[ -f go.mod ]]; then

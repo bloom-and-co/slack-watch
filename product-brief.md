@@ -49,6 +49,7 @@ slack-watch post
 slack-watch reply
 slack-watch reaction add
 slack-watch reaction remove
+slack-watch file download
 slack-watch doctor
 ```
 
@@ -80,6 +81,8 @@ slack-watch doctor
 - SQLiteは同期位置とスレッド状態のために使用し、メッセージ本文のアーカイブには使用しない。
 - 初回起動時は過去30日をbaselineとして記録するが、既存メッセージをstdoutへ一括出力しない。
 - 通常利用は社内・個人向けのSlack Custom Appを前提とする。
+- 受信eventには添付fileの識別metadataだけを含め、file本体はfile IDを指定した明示commandでのみlocalへ保存する。
+- Slackのprivate file URLはstdout、stderr、SQLiteへ出さない。
 
 ## Architectural Invariants
 
@@ -93,7 +96,7 @@ slack-watch doctor
 - AI-8: 自分のBotが投稿したメッセージはデフォルトで`tail`出力から除外する。
 - AI-9: メッセージ編集・削除操作を提供しない。受信した編集・削除イベントも通常のmessageとして出力しない。
 - AI-10: 同一profileについて同時に実行できる`tail`は1つとする。複数consumerが必要な場合は、1つのstdoutを`tee`などで分岐する。
-- AI-11: 投稿、返信、画像添付、リアクション操作は明示的なサブコマンドでのみ実行する。
+- AI-11: 投稿、返信、画像添付、リアクション操作、添付file downloadは明示的なサブコマンドでのみ実行する。
 - AI-12: tokenをstdout、stderr、SQLite、クラッシュレポートへ出さない。
 
 ## Done
@@ -103,6 +106,8 @@ slack-watch doctor
 マシンの再起動後に再度起動すると、前回終了後の新規トップレベルメッセージと、過去30日以内に作成された親メッセージへの新規返信が補完され、その後ライブ受信へ移行する。
 
 受信したJSONに含まれる`channel_id`、`ts`、`root_ts`を使って、coding agentがスレッドを取得し、テキストまたは画像付きで返信できる。
+
+受信したJSONに含まれるfile IDを使って、coding agentが閲覧権限のある画像またはfileを明示したlocal pathへ取得できる。
 
 coding agentがメッセージへリアクションを追加し、自分が付けたリアクションを削除できる。
 
@@ -134,4 +139,3 @@ Slackを受信しているだけではLLM tokenを消費せず、必要なイベ
 
 - 初期配布をソースビルドだけにするか、Homebrew等のパッケージまで含めるか。
 - 受信イベントにユーザ名・チャンネル名を含める名前解決オプションをv1へ含めるか。
-- Slackから受信した画像を明示的にダウンロードするコマンドを将来追加するか。
