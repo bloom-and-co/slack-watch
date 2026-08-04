@@ -3,7 +3,7 @@ priority: 2
 base_branch: default  # Override base branch for start/close (default: use default_branch from config)
 description: "Add explicit Slack post, reply, image, and reaction commands for coding agents"
 created_at: "2026-08-04T07:17:31Z"
-started_at: null  # Do not modify manually
+started_at: 2026-08-04T13:20:16Z # Do not modify manually
 closed_at: null   # Do not modify manually
 canceled_at: null # Do not modify manually
 ---
