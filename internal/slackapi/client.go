@@ -33,13 +33,36 @@ type Identity struct {
 type apiResponse struct {
 	OK               bool                       `json:"ok"`
 	Error            string                     `json:"error,omitempty"`
+	Channel          string                     `json:"channel,omitempty"`
+	TS               string                     `json:"ts,omitempty"`
 	TeamID           string                     `json:"team_id,omitempty"`
 	UserID           string                     `json:"user_id,omitempty"`
 	BotID            string                     `json:"bot_id,omitempty"`
 	URL              string                     `json:"url,omitempty"`
+	UploadURL        string                     `json:"upload_url,omitempty"`
+	FileID           string                     `json:"file_id,omitempty"`
+	Files            []uploadedFile             `json:"files,omitempty"`
 	Channels         []Channel                  `json:"channels,omitempty"`
 	Messages         []slackevents.SlackMessage `json:"messages,omitempty"`
 	ResponseMetadata responseMetadata           `json:"response_metadata,omitempty"`
+}
+
+type uploadedFile struct {
+	ID    string `json:"id"`
+	Title string `json:"title,omitempty"`
+}
+
+type APIError struct {
+	Method     string
+	Code       string
+	HTTPStatus int
+}
+
+func (e *APIError) Error() string {
+	if e.HTTPStatus != 0 {
+		return fmt.Sprintf("slack API %s failed: HTTP %d: %s", e.Method, e.HTTPStatus, e.Code)
+	}
+	return fmt.Sprintf("slack API %s failed: %s", e.Method, e.Code)
 }
 
 type Channel struct {
@@ -254,13 +277,13 @@ func (c *Client) do(req *http.Request, method string, out *apiResponse) error {
 		if apiError == "" {
 			apiError = "unknown_error"
 		}
-		return fmt.Errorf("slack API %s failed: HTTP %d: %s", method, resp.StatusCode, apiError)
+		return &APIError{Method: method, Code: apiError, HTTPStatus: resp.StatusCode}
 	}
 	if !out.OK {
 		if out.Error == "" {
 			out.Error = "unknown_error"
 		}
-		return fmt.Errorf("slack API %s failed: %s", method, out.Error)
+		return &APIError{Method: method, Code: out.Error}
 	}
 	return nil
 }
