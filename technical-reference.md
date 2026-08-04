@@ -117,4 +117,14 @@ The installer validates the selected archive against `checksums.txt` before extr
 - Credential discovery supports process environment, a private OS user config, and current-directory `.env`, while project defaults live in a credential-free `.slack-watch.yaml`. Secret files require mode `0600` and tracked repository `.gitignore` protection when located in Git. YAML uses strict known-field parsing via `go.yaml.in/yaml/v3`; file values are never exported to child processes. 2026-08-04 / 260803-033833-add-readme.
 - Same-profile `tail` concurrency is prevented with a local non-blocking file lock. 2026-07-30 / 260730-081428-stream-live-slack-messages.
 - `tail --channel` uses a minimal history read as a preflight check so missing channel visibility fails before the long-running Socket Mode wait. Channel names require Slack scopes that allow `conversations.list` over the desired conversation types. 2026-07-30 / 260730-081428-stream-live-slack-messages.
-- Distribution uses fixed
+- Distribution uses fixed-name archives for `darwin/arm64`, `linux/arm64`, and `linux/amd64`, plus SHA-256 checksums. Public installation uses unauthenticated `curl`; a fixed Hangar Sites bootstrap resolves one validated tag, then the bootstrap source and release assets remain pinned to it. The permanent hosted-bootstrap test covers one-time latest resolution, fixed version, fetch failure, partial-response non-execution, `gh` non-use, and version/install-directory propagation. 2026-08-04 / 260803-033833-add-readme.
+- Self-update reuses the guarded hosted bootstrap without a shell pipeline. It defaults to replacing the symlink-resolved running installation, while explicit installer destination/version environment variables win. 2026-08-04 / 260803-033833-add-readme.
+- Slack writes are explicit subcommands using the Bot token. Successful writes emit identifiers as stdout JSON; failures emit structured stderr JSON. Images use the current external upload sequence and are referenced by `slack_file.id` in `chat.postMessage`, allowing a message timestamp to be returned. 2026-08-04 / 260804-071731-add-slack-write-commands.
+
+## 実装の注意・地雷
+
+- Do not commit Slack token values, webhook URLs, sample real workspace IDs, or captured private Slack message bodies.
+- `.slack-watch.yaml` is commit-safe only because credential fields are rejected. Never put Slack tokens in that file; use the OS user config or an ignored mode-`0600` `.env`.
+- `go build ./cmd/slack-watch` writes a `slack-watch` binary in the repository root; use `go build -o <tmp-path> ./cmd/slack-watch` or rely on `scripts/test-all.sh`.
+- Real Slack verification requires `SLACK_APP_TOKEN` and `SLACK_BOT_TOKEN`; absent credentials are recorded as deferred evidence, not as a pass.
+- A `v*` tag push publishes a release. Do not push a release tag until the intended commit and generated asset checksums have been reviewed.

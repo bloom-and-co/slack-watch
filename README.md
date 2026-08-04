@@ -433,4 +433,32 @@ message edit、message delete、join、leaveなど、通常messageではないsu
 | ---: | --- |
 | `0` | success |
 | `2` | CLI usage error |
-| `70` | internal、update、Socket Mode、stdout w
+| `70` | internal、update、Socket Mode、stdout write error |
+| `73` | 同じprofileの `tail` が既に起動中 |
+| `77` | Slack authentication、permission、channel access、write API error |
+| `78` | 設定不足、または安全でない設定file |
+
+## Release
+
+`v*` tagをpushすると `.github/workflows/release.yml` が全testを実行し、3 platformのarchiveと `checksums.txt` をGitHub Releaseへ公開します。初回releaseは `v0.1.0` です。
+
+```sh
+git tag v0.1.0
+git push origin v0.1.0
+```
+
+releaseを作らずに同じassetをローカル生成する:
+
+```sh
+scripts/build-release.sh v0.1.0 dist
+```
+
+CIはpull requestと `main` pushで全testと3 platformのcross-buildを実行します。workflowの `GITHUB_TOKEN` は、CIでは `contents: read`、releaseを作るjobだけ `contents: write` に制限しています。GitHubのpermission仕様は[Workflow syntax](https://docs.github.com/en/actions/reference/workflows-and-actions/workflow-syntax#permissions)、release commandは[`gh release create`](https://cli.github.com/manual/gh_release_create)を参照してください。
+
+## 開発メモ
+
+- このrepoはPDHに従います。Product intentは `product-brief.md`、実装ticketは `tickets/` にあります。
+- 現在の実装構造は `technical-reference.md` にあります。
+- `tail` のSlack接続は `tail` processの寿命に従います。background daemonはありません。
+- stdoutは機械可読なNDJSON/JSON専用です。write commandのerror JSONはstderrに出ます。
+- Slack timestampは文字列です。浮動小数点に変換しないでください。
