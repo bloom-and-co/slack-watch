@@ -46,6 +46,12 @@ Product Brief の AI-2、AI-5、AI-8、AI-9、AI-11、AI-12と矛盾しない。
 - write commandはagentがpipelineで扱えるJSON結果を返し、人間向け成功文はstdoutへ混在させない。
 - message編集・削除はProduct Briefのnon-goalのまま提供しない。
 - User Tokenによる本人なりすましではなく、Slack Custom AppのBotとして操作する。
+- textは `--text <UTF8_TEXT>` または `--text-file <PATH|->` のちょうど1つを必須とする。`--text-file -` のみstdinを読み、暗黙のstdin待ちは行わない。
+- 画像は `--image <PATH>` で1件だけ指定する。symlinkを含む非regular fileと、Slack Image Block非対応の実content形式はupload前に拒否する。
+- 画像は現行の `files.getUploadURLExternal` / external upload / `files.completeUploadExternal` で非共有fileとして作成し、その `slack_file.id` をImage Blockとして `chat.postMessage` に渡す。これによりtextと画像を1件のmessageとして投稿し、message timestampを確実に取得する。
+- image file作成後にmessage投稿が失敗した場合は、stdoutは空のまま非0終了し、stderrに部分成功と残存する `file_id` を明示する。
+- 成功JSONは次のfieldに固定する。post: `{"ok":true,"operation":"post","channel_id":"C...","ts":"..."}`、reply: `{"ok":true,"operation":"reply","channel_id":"C...","thread_ts":"...","ts":"..."}`、reaction: `{"ok":true,"operation":"reaction.add|reaction.remove","channel_id":"C...","ts":"...","name":"..."}`。画像付きpost/replyには `file_id` も追加する。
+- 失敗時はstdoutを空にし、stderrへ `{"ok":false,"error":{"code":"...","message":"...","partial":false}}` 形式のJSONを1件出力して非0終了する。部分成功時は `partial:true` と回復に必要な識別子だけをerror objectへ追加する。`--help` は通常の人間・agent双方向けtextをstdoutへ出力する。
 
 ### Out-of-scope
 <!-- やらないこと (scope creep 防止)。
@@ -63,7 +69,7 @@ Product Brief の AI-2、AI-5、AI-8、AI-9、AI-11、AI-12と矛盾しない。
      PM が自主的に実装詳細を書いてはならない (下流の自由度を奪う)。 -->
 
 - ユーザは次stepとしてSlack書き込み系command案をticketへ積むよう明示した。
-- text入力の具体的option名、画像添付option名、成功JSONのfield名は実装開始前のticket reviewで確定する。
+- 2026-08-04、ユーザは履歴・thread、書き込みcommand、file取得のbacklogに対し「全部コーディングして」と明示した。
 
 ### Dependencies
 <!-- この ticket に着手するために完了が必要な他の ticket。

@@ -1,6 +1,6 @@
 # Work Notes: 260804-071731-add-slack-write-commands
 
-## Status: PDH-open (Opening)
+## Status: PDH-ticket-review (Approved)
 
 ## PDH-ticket-review. Ticket contract check
 <!-- 実装前に ticket の契約を確認する。
@@ -10,7 +10,11 @@
 
 - 2026-08-04: Product BriefとREADMEで議論済みだったwrite commandを実backlog ticketとして作成。
 - roadmap上は新着履歴・thread取得を先にし、その後post/reply/image/reactionの副作用を明示commandとして追加する。write API実装の物理的blockerではないためticketのDependenciesはなしとした。
-- ACは観察可能なdraft。option名と成功JSON fieldは未確定であり、ticket未着手・未承認。`ticket.sh start` 前にユーザのAC承認を得る。
+- 2026-08-04: 先行の履歴ticketはclose済み。ユーザの「全部コーディングして」で実装意思は確認済みだが、PDHの各ticket gateに従いこのticketの契約を個別に復唱して明示承認を得る。
+- CLI contractを確定。textは `--text` / `--text-file` の排他必須、stdinは `--text-file -`、画像は `--image`、成功JSONは `ok` / `operation` / `channel_id` / `ts`（replyは `thread_ts`、画像は `file_id`）とする。
+- Slack公式仕様で `files.completeUploadExternal` はmessage `ts` を返さないため、画像は非共有upload完了後に `slack_file.id` Image Blockを `chat.postMessage` で投稿する。upload完了後のpost失敗だけは `file_id` 付きの部分成功errorとする。
+- WhyはProduct Brief AI-2/5/8/9/11/12に接続し、AC 1〜9は観察可能。Out-of-scopeとDependenciesに不整合はなく、実装開始前の未確定判断はない。
+- 2026-08-04: ユーザとの追加確認で、成功JSONはstdout、error JSONはstderr、失敗は非0 exitとする契約を確定。ユーザが「おけ」と明示承認した。
 
 ## PDH-implement. 実装ログ
 <!-- 1 agent が investigate + implement + tests を 1 session で完遂する。
@@ -69,4 +73,4 @@ PDH-verify 完了検証時にチェックする。
 ## Resume Point
 <!-- 中断時の最終 commit・理由・再開手順を記録する（pdh-coding「中断手順」が正）。 -->
 
-- TODO backlog。roadmap上先行する `260804-071731-recover-new-slack-history` のclose後を推奨する。開始時はAC 1〜9とCLI option/JSON contractをユーザ承認する。
+- Ticket contractとAC 1〜9は個別承認済み。`bash ticket.sh start 260804-071731-add-slack-write-commands` で開始する。
